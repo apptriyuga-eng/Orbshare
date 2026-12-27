@@ -8,23 +8,30 @@ export interface PeerInfo {
 }
 
 export const MAX_ROOM_PEERS = 8;
-export const CHUNK_SIZE_BYTES = 65536 - 8; // 64 KB binary wire packet minus 8-byte header
-export const MIN_CHUNK_SIZE_BYTES = 16 * 1024;
-export const MAX_CHUNK_SIZE_BYTES = 65536 - 8; // Optimal 64 KB SCTP packet size for multi-lane DataChannels
+export const CHUNK_SIZE_BYTES = 16384 - 8; // 16 KB binary wire packet minus 8-byte header
+export const MIN_CHUNK_SIZE_BYTES = 1024;
+export const MAX_CHUNK_SIZE_BYTES = 16384 - 8; // Safe <= 16,384 byte SCTP packet size for Android/iOS/Desktop browsers
 export const MAX_SIGNALING_PAYLOAD_BYTES = 64 * 1024; // 64 KB cap — signaling never carries file bytes
 export const ROOM_CODE_REGEX = /^\d{6}$/;
 export const PEER_ID_REGEX = /^[a-zA-Z0-9_-]{6,64}$/;
 
 export const SPACE_ID_REGEX = /^spc_[a-zA-Z0-9_-]{8,64}$/;
 
+export type JoinMode = 'create' | 'join' | 'reconnect';
+
 export type ClientSignalingMessage =
   | {
       type: 'join';
+      mode?: JoinMode;
       roomCode: string;
       spaceId?: string;
       peerId: string;
       displayName: string;
       deviceKind: DeviceKind;
+    }
+  | {
+      type: 'set-room-lock';
+      locked: boolean;
     }
   | {
       type: 'wifi-presence';
@@ -62,13 +69,27 @@ export type ClientSignalingMessage =
       type: 'ping';
     };
 
+export type SignalingErrorCode =
+  | 'INVALID_ROOM'
+  | 'ROOM_NOT_FOUND'
+  | 'ROOM_LOCKED'
+  | 'ROOM_FULL'
+  | 'INVALID_MESSAGE'
+  | 'RATE_LIMIT';
+
 export type ServerSignalingMessage =
   | {
       type: 'joined';
       roomCode: string;
       spaceId: string;
+      locked?: boolean;
       self: PeerInfo;
       peers: PeerInfo[];
+    }
+  | {
+      type: 'room-lock-changed';
+      locked: boolean;
+      byPeerId?: string;
     }
   | {
       type: 'wifi-peers';
@@ -106,7 +127,7 @@ export type ServerSignalingMessage =
     }
   | {
       type: 'error';
-      code: 'INVALID_ROOM' | 'ROOM_FULL' | 'INVALID_MESSAGE' | 'RATE_LIMIT';
+      code: SignalingErrorCode;
       message: string;
     }
   | {
@@ -216,6 +237,18 @@ export type DataChannelControlMessage =
       durationMs: number;
       dataBase64: string;
       sentAt: number;
+    }
+  | {
+      type: 'edge-portal';
+      active: boolean;
+      edge: 'left' | 'right';
+      progress: number;
+      yRatio: number;
+      fileName: string;
+      fileSize: number;
+      itemKind: 'file' | 'note';
+      thumbBase64?: string;
+      phase: 'peeking' | 'entering' | 'released';
     };
 
 export function isValidRoomCode(value: string): boolean {
@@ -392,7 +425,7 @@ export function computeOptimalChunkSize(sctpMaxMessageSize?: number | null): num
   if (typeof sctpMaxMessageSize !== 'number' || !Number.isFinite(sctpMaxMessageSize) || sctpMaxMessageSize <= headerHeadroom + 1024) {
     return CHUNK_SIZE_BYTES;
   }
-  const safeMax = Math.floor(Math.min(65536, sctpMaxMessageSize) - headerHeadroom);
+  const safeMax = Math.floor(Math.min(16384, sctpMaxMessageSize) - headerHeadroom);
   return Math.max(1024, safeMax);
 }
 

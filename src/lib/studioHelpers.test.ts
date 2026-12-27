@@ -6,11 +6,12 @@ import {
   denormalizePoint,
   formatLatencyBadge,
   formatResolutionBadge,
+  isScreenCastSupported,
   isVoiceClipTap,
   normalizePoint,
 } from './studioHelpers';
 
-test('WHITEBOARD_COLORS exposes 5 distinct neon colors', () => {
+test('WHITEBOARD_COLORS exposes 5 distinct monochrome inks', () => {
   assert.equal(WHITEBOARD_COLORS.length, 5);
   assert.equal(new Set(WHITEBOARD_COLORS.map((c) => c.hex)).size, 5);
 });
@@ -46,4 +47,14 @@ test('isVoiceClipTap distinguishes brief tap clips from press-and-hold live talk
   assert.equal(isVoiceClipTap(549), true);
   assert.equal(isVoiceClipTap(550), false);
   assert.equal(isVoiceClipTap(1800), false);
+});
+
+test('isScreenCastSupported detects getDisplayMedia availability safely', () => {
+  assert.equal(
+    isScreenCastSupported({ mediaDevices: { getDisplayMedia: async () => ({}) } }),
+    true
+  );
+  assert.equal(isScreenCastSupported({ mediaDevices: {} }), false);
+  assert.equal(isScreenCastSupported({}), false);
+  assert.equal(isScreenCastSupported(undefined), false);
 });

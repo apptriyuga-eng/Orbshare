@@ -3,10 +3,8 @@ import {
   Camera,
   File as FileIcon,
   FileText,
-  Link2,
-  Lock,
+  Pencil,
   Plus,
-  Sparkles,
 } from 'lucide-react';
 import {
   useCallback,
@@ -18,10 +16,14 @@ import {
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { ClipboardSendModal } from './components/ClipboardBanner';
+import { ConfirmModal } from './components/ConfirmModal';
+import { DeviceIcon } from './components/DeviceIcon';
 import { DeviceNameModal } from './components/DeviceNameModal';
 import { DynamicIsland } from './components/DynamicIsland';
+import { EdgePortalOverlay, EdgePortalSenderSlit } from './components/EdgePortalOverlay';
 import { FloatingTopBar } from './components/FloatingTopBar';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { IncomingOfferModal } from './components/IncomingOfferModal';
 import { LiquidBottomDock } from './components/LiquidBottomDock';
 import { LiquidGlassFilters } from './components/LiquidGlassFilters';
 import { LiveMediaViewer } from './components/LiveMediaViewer';
@@ -35,6 +37,7 @@ import { OrbitalStage, SEND_ALL_TARGET_ID } from './components/OrbitalStage';
 import { QuickShelfDrawer } from './components/QuickShelfDrawer';
 import { RingAlertOverlay } from './components/RingAlertOverlay';
 import { RoomChatSheet } from './components/RoomChatSheet';
+import { SplashScreen } from './components/SplashScreen';
 import { StudioLiveDrawer } from './components/StudioLiveDrawer';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
@@ -51,6 +54,24 @@ import type { BackgroundAlertEvent } from './lib/backgroundAlerts';
 import { detectDetailedDeviceInfo, parseFallbackDeviceInfo } from './lib/deviceDetect';
 import type { CompletedDropAlert } from './lib/dynamicIsland';
 import {
+  EDGE_PORTAL_COMMIT_THRESHOLD,
+  clampYRatio,
+  computeEdgeDragState,
+  computeOrbEdgeSide,
+  getFileFormatBadge,
+  oppositeEdge,
+  sanitizeEdgePortalThumb,
+  shouldThrottleEdgeUpdate,
+  type EdgePortalSide,
+  type EdgePortalState,
+} from './lib/edgePortal';
+import {
+  buildLeaveSpaceMessage,
+  buildRoomHash,
+  formatJoinFeedback,
+  parseRoomCodeFromLocation,
+} from './lib/roomRouting';
+import {
   clearOutboxForPeer,
   clearOutboxForSpace,
   clearTransferHistory,
@@ -64,6 +85,18 @@ import {
 import type { OutboxQueueItem, StoredTransferRecord } from './lib/indexedDb';
 import { clampBatteryPercent } from './lib/mediaPreview';
 import { playSoftNotificationChime, ringChime } from './lib/ringChime';
+import {
+  consumePendingShareTarget,
+  isShareTargetUrl,
+  stripShareTargetParam,
+} from './lib/shareTarget';
+import {
+  clearStoredShelf,
+  deleteStoredShelfItem,
+  deleteStoredShelfItems,
+  loadStoredShelf,
+  saveShelfItems,
+} from './lib/shelfStore';
 import {
   ACTIVE_SPACE_ID_STORAGE_KEY,
   KEEP_PAIRED_STORAGE_KEY,
@@ -82,18 +115,19 @@ import type { SavedSpace } from './lib/savedSpaces';
 import {
   MAX_VOICE_CLIP_BASE64_LEN,
   applyWhiteboardUndo,
+  isScreenCastSupported,
   isVoiceClipTap,
   type WhiteboardStroke,
 } from './lib/studioHelpers';
+import { shouldShowSplash } from './lib/splash';
 import {
   createImageThumbnail,
-  generateDemoPhotoDataUrl,
+  getSafeSessionStorage,
   triggerHaptic,
 } from './lib/thumbnails';
 import { OrbitDropMesh } from './lib/webrtcMesh';
 import {
   computeCardTilt,
-  computeTransferEtaSeconds,
   createItemId,
   createPeerId,
   formatBytes,
@@ -125,7 +159,6 @@ const THEME_KEY = 'orbitdrop_theme';
 const AUTO_ACCEPT_KEY = 'orbitdrop_auto_accept';
 const DEVICE_NAME_KEY = 'orbitdrop_device_name_v1';
 const DEVICE_KIND_KEY = 'orbitdrop_device_kind_v1';
-const DEVICE_ONBOARDED_KEY = 'orbitdrop_device_onboarded_v1';
 const TRUSTED_PEERS_KEY = 'orbitdrop_trusted_peers_v1';
 
 interface DragState {
@@ -137,117 +170,6 @@ interface DragState {
   tilt: number;
   hoveredTargetId: string | null;
   active: boolean;
-}
-
-const DEMO_PEERS: ConnectedPeer[] = [
-  {
-    peerId: 'demo_macbook',
-    displayName: 'MacBook Pro',
-    deviceKind: 'laptop',
-    joinedAt: 1,
-    connectionState: 'connected',
-    dataChannelOpen: true,
-    e2eeReady: true,
-    verificationCode: '4829',
-    isDemo: true,
-    batteryLevel: 86,
-    batteryCharging: true,
-  },
-  {
-    peerId: 'demo_pixel',
-    displayName: 'Pixel 9',
-    deviceKind: 'phone',
-    joinedAt: 2,
-    connectionState: 'connected',
-    dataChannelOpen: true,
-    e2eeReady: true,
-    verificationCode: '7103',
-    isDemo: true,
-    batteryLevel: 42,
-    batteryCharging: false,
-  },
-];
-
-function createDemoChatMessages(): RoomChatMessage[] {
-  const samplePhoto = generateDemoPhotoDataUrl('cobalt');
-  return [
-    {
-      id: 'demo_chat_1',
-      fromPeerId: 'demo_macbook',
-      senderName: 'MacBook Pro',
-      isSelf: false,
-      text: 'Shared the design link here: https://orbitdrop.local/design-specs',
-      sentAt: Date.now() - 120000,
-    },
-    {
-      id: 'demo_chat_2',
-      fromPeerId: 'demo_pixel',
-      senderName: 'Pixel 9',
-      isSelf: false,
-      text: 'Uploaded the hero preview too!',
-      sentAt: Date.now() - 45000,
-      attachment: {
-        fileId: 'demo_photo_1',
-        name: 'Sunset Horizon.jpg',
-        size: 2480120,
-        mimeType: 'image/jpeg',
-        thumbBase64: samplePhoto,
-        previewUrl: samplePhoto,
-      },
-    },
-  ];
-}
-
-function createDemoWhiteboardStrokes(): WhiteboardStroke[] {
-  return [
-    {
-      id: 'demo_wb_1',
-      authorPeerId: 'demo_macbook',
-      color: '#38bdf8',
-      size: 5,
-      points: [
-        { x: 0.14, y: 0.62 },
-        { x: 0.24, y: 0.34 },
-        { x: 0.36, y: 0.56 },
-        { x: 0.48, y: 0.3 },
-        { x: 0.62, y: 0.54 },
-        { x: 0.76, y: 0.36 },
-        { x: 0.86, y: 0.48 },
-      ],
-    },
-  ];
-}
-
-function createSynthesizedVoiceClipBlob(durationMs = 600): Blob {
-  const sampleRate = 8000;
-  const numSamples = Math.max(800, Math.round((durationMs / 1000) * sampleRate));
-  const dataSize = numSamples * 2;
-  const buffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buffer);
-  const writeStr = (offset: number, s: string) => {
-    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
-  };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataSize, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, dataSize, true);
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate;
-    const env = Math.sin((Math.PI * i) / numSamples);
-    const freq = i < numSamples / 2 ? 523.25 : 659.25;
-    const sample = Math.sin(2 * Math.PI * freq * t) * env * 0.25;
-    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true);
-  }
-  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -296,10 +218,14 @@ function getOrCreatePersistentPeerId(fallbackSessionPeerId?: string): string {
 }
 
 function readNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+  if (typeof window === 'undefined' || !('Notification' in window) || typeof Notification === 'undefined') {
     return 'unsupported';
   }
-  return Notification.permission;
+  try {
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
 }
 
 function loadInitialSession(): SessionState {
@@ -342,6 +268,20 @@ function loadInitialSession(): SessionState {
     (isValidDeviceKind(parsedSession?.deviceKind) ? parsedSession.deviceKind : detected.deviceKind);
 
   const savedSpaces = loadSavedSpaces();
+
+  // If landing via an explicit ?room=XXXXXX invite link or #room-XXXXXX hash, validate that code strictly rather than restoring an older space
+  if (typeof window !== 'undefined') {
+    const urlRoom = parseRoomCodeFromLocation(window.location.search, window.location.hash);
+    if (urlRoom) {
+      return {
+        roomCode: '',
+        spaceId: undefined,
+        peerId,
+        displayName,
+        deviceKind,
+      };
+    }
+  }
 
   // Check active sessionStorage room first
   if (parsedSession && typeof parsedSession.roomCode === 'string' && isValidRoomCode(parsedSession.roomCode)) {
@@ -393,59 +333,15 @@ function loadTrustedPeers(): TrustedPeer[] {
   }
 }
 
-function createDemoShelfItems(): ShelfItem[] {
-  const cobaltPhoto = generateDemoPhotoDataUrl('cobalt');
-  const cyanPhoto = generateDemoPhotoDataUrl('cyan');
-  return [
-    {
-      id: 'demo_photo_1',
-      itemKind: 'file',
-      name: 'Sunset Horizon.jpg',
-      size: 2480120,
-      mimeType: 'image/jpeg',
-      previewUrl: cobaltPhoto,
-      thumbBase64: cobaltPhoto,
-      createdAt: Date.now() - 2000,
-      isDemoSample: true,
-    },
-    {
-      id: 'demo_photo_2',
-      itemKind: 'file',
-      name: 'Studio Orbit.jpg',
-      size: 1310720,
-      mimeType: 'image/jpeg',
-      previewUrl: cyanPhoto,
-      thumbBase64: cyanPhoto,
-      createdAt: Date.now() - 1000,
-      isDemoSample: true,
-    },
-    {
-      id: 'demo_note_1',
-      itemKind: 'note',
-      name: 'Design Specs',
-      size: 48,
-      mimeType: 'text/plain',
-      noteText: 'https://orbitdrop.local/design-specs',
-      createdAt: Date.now(),
-      isDemoSample: true,
-    },
-  ];
-}
-
 export default function App() {
   const isOnline = useOnlineStatus();
 
+  const [showSplash, setShowSplash] = useState<boolean>(() =>
+    shouldShowSplash(getSafeSessionStorage())
+  );
   const [session, setSession] = useState<SessionState>(() => loadInitialSession());
   const [joinInput, setJoinInput] = useState('');
-  const [isDemoMode, setIsDemoMode] = useState(false);
 
-  const [needsDeviceOnboarding, setNeedsDeviceOnboarding] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(DEVICE_ONBOARDED_KEY) !== 'true';
-    } catch {
-      return false;
-    }
-  });
   const [renameModalOpen, setRenameModalOpen] = useState(false);
 
   const [trustedPeers, setTrustedPeers] = useState<TrustedPeer[]>(() => loadTrustedPeers());
@@ -534,10 +430,21 @@ export default function App() {
   const [ringingPeerIds, setRingingPeerIds] = useState<Set<string>>(new Set());
   const [noteComposerRequested, setNoteComposerRequested] = useState(false);
   const [selectedForSendId, setSelectedForSendId] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [isJoiningRoom, setIsJoiningRoom] = useState(false);
+  const [roomLocked, setRoomLocked] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [incomingEdgePortal, setIncomingEdgePortal] = useState<EdgePortalState | null>(null);
+  const [senderEdgeSlit, setSenderEdgeSlit] = useState<{
+    edge: EdgePortalSide;
+    progress: number;
+    yRatio: number;
+  } | null>(null);
   const [toast, setToast] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [localCameraStream, setLocalCameraStream] = useState<MediaStream | null>(null);
+  const [screenCastSupported] = useState<boolean>(() => isScreenCastSupported());
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('environment');
   const [localWalkieActive, setLocalWalkieActive] = useState(false);
   const [remoteStreams, setRemoteStreams] = useState<RemoteMediaStream[]>([]);
@@ -547,7 +454,6 @@ export default function App() {
   >({});
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [whiteboardStrokes, setWhiteboardStrokes] = useState<WhiteboardStroke[]>([]);
-  const [demoSpeakingPeerIds, setDemoSpeakingPeerIds] = useState<Set<string>>(new Set());
 
   const [dragState, setDragState] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -564,11 +470,26 @@ export default function App() {
   const displayNameRef = useRef(session.displayName);
   const roomCodeRef = useRef(session.roomCode);
   const spaceIdRef = useRef(session.spaceId);
+  const isJoiningRoomRef = useRef(isJoiningRoom);
   const unreadBgCountRef = useRef(0);
   const titleFlashTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<ScreenWakeLockManager | null>(null);
-  const demoTimersRef = useRef<Map<string, number[]>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
+  const downloadRevokeTimersRef = useRef<number[]>([]);
+  const isMountedRef = useRef(true);
   const previewTimerRef = useRef<number | null>(null);
+  const edgePortalClearTimerRef = useRef<number | null>(null);
+  const lastEdgeSentAtRef = useRef(0);
+  const lastEdgeActiveRef = useRef<{
+    edge: EdgePortalSide;
+    yRatio: number;
+    progress: number;
+    targetIds: string[];
+    fromEdge?: boolean;
+  } | null>(null);
+  const lastEdgeThumbSentRef = useRef<string | null>(null);
+  const activeIncomingFileRef = useRef<string | null>(null);
+  const senderSlitClearTimerRef = useRef<number | null>(null);
   const shelfItemsRef = useRef<ShelfItem[]>(shelfItems);
   const chatOpenRef = useRef(chatOpen);
   const receivedBlobsRef = useRef<Map<string, Blob>>(new Map());
@@ -649,6 +570,16 @@ export default function App() {
   }, [session.displayName, session.roomCode, session.spaceId]);
 
   useEffect(() => {
+    isJoiningRoomRef.current = isJoiningRoom;
+    if (!isJoiningRoom) return;
+    const timer = window.setTimeout(() => {
+      setIsJoiningRoom(false);
+      setJoinError((prev) => prev ?? 'Could not connect right now. Please try again.');
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [isJoiningRoom]);
+
+  useEffect(() => {
     trustedPeersRef.current = trustedPeers;
     try {
       localStorage.setItem(TRUSTED_PEERS_KEY, JSON.stringify(trustedPeers));
@@ -718,7 +649,11 @@ export default function App() {
 
   const showToast = useCallback((text: string, kind: 'info' | 'error' = 'info') => {
     setToast({ kind, text });
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
       setToast((prev) => (prev && prev.text === text ? null : prev));
     }, 3200);
   }, []);
@@ -767,15 +702,19 @@ export default function App() {
     setDismissedStreamIds(new Set());
     setStreamStats({});
     setMediaError(null);
-    setDemoSpeakingPeerIds(new Set());
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      for (const timerList of demoTimersRef.current.values()) {
-        for (const t of timerList) window.clearTimeout(t);
-      }
+      isMountedRef.current = false;
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      for (const t of downloadRevokeTimersRef.current) window.clearTimeout(t);
+      downloadRevokeTimersRef.current = [];
       if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+      if (edgePortalClearTimerRef.current !== null) {
+        window.clearTimeout(edgePortalClearTimerRef.current);
+      }
       if (titleFlashTimerRef.current !== null) window.clearInterval(titleFlashTimerRef.current);
       document.title = DEFAULT_APP_TITLE;
       updatePwaAppBadge(0);
@@ -794,7 +733,6 @@ export default function App() {
   }, [revokeOwnedVoiceUrls, stopAllStudioStreams]);
 
   useEffect(() => {
-    if (isDemoMode) return;
     const videoPeerIds = Array.from(
       new Set(
         remoteStreams
@@ -819,9 +757,9 @@ export default function App() {
       active = false;
       window.clearInterval(id);
     };
-  }, [remoteStreams, dismissedStreamIds, isDemoMode]);
+  }, [remoteStreams, dismissedStreamIds]);
 
-  // Broadcast live battery percentage over WebRTC where supported (navigator.getBattery)
+  // Share live battery percentage over Direct Transfer where supported
   useEffect(() => {
     const nav = navigator as Navigator & {
       getBattery?: () => Promise<{
@@ -903,6 +841,8 @@ export default function App() {
 
     if (
       notificationsEnabledRef.current &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
       typeof Notification !== 'undefined' &&
       Notification.permission === 'granted'
     ) {
@@ -928,12 +868,11 @@ export default function App() {
 
   const wakeLockNeeded = useMemo(
     () =>
-      !isDemoMode &&
-      (hasActiveTransfer ||
-        Boolean(localScreenStream) ||
-        Boolean(localCameraStream) ||
-        remoteStreams.some((s) => s.kind === 'screen' || s.kind === 'camera')),
-    [hasActiveTransfer, isDemoMode, localCameraStream, localScreenStream, remoteStreams]
+      hasActiveTransfer ||
+      Boolean(localScreenStream) ||
+      Boolean(localCameraStream) ||
+      remoteStreams.some((s) => s.kind === 'screen' || s.kind === 'camera'),
+    [hasActiveTransfer, localCameraStream, localScreenStream, remoteStreams]
   );
 
   useEffect(() => {
@@ -944,14 +883,14 @@ export default function App() {
   }, [wakeLockNeeded]);
 
   useEffect(() => {
-    if (!hasActiveTransfer || isDemoMode) return;
+    if (!hasActiveTransfer) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasActiveTransfer, isDemoMode]);
+  }, [hasActiveTransfer]);
 
   const upsertTransfer = useCallback((next: ActiveTransfer) => {
     setTransfers((prev) => {
@@ -1015,22 +954,35 @@ export default function App() {
     [notifyBackgroundEvent, showToast]
   );
 
-  // Persistent mesh instance for room + Same Wi-Fi auto-discovery
+  // Persistent connection controller for room + Same Wi-Fi auto-discovery
   useEffect(() => {
-    if (isDemoMode) {
-      meshRef.current?.destroy();
-      meshRef.current = null;
-      return;
-    }
-
     const mesh = new OrbitDropMesh(
       session.peerId,
       displayNameRef.current,
       session.deviceKind,
       {
-        onSignalState: setSignalState,
+        onSignalState: (state) => {
+          setSignalState(state);
+          if (state === 'error' && isJoiningRoomRef.current) {
+            setIsJoiningRoom(false);
+            setJoinError((prev) => prev ?? 'Could not connect right now. Please try again.');
+          }
+        },
         onError: (message) => showToast(message, 'error'),
-        onJoinedSpace: (spaceId, roomCode) => {
+        onJoinError: (_code, message) => {
+          setIsJoiningRoom(false);
+          setRoomLocked(false);
+          setJoinError(message);
+          setSession((prev) =>
+            prev.roomCode ? { ...prev, roomCode: '', spaceId: undefined } : prev
+          );
+        },
+        onJoinedSpace: (spaceId, roomCode, locked, peerCount) => {
+          const wasAlreadyInThisRoom = roomCodeRef.current === roomCode;
+          setIsJoiningRoom(false);
+          setJoinError(null);
+          setJoinInput('');
+          setRoomLocked(Boolean(locked));
           setSession((prev) =>
             prev.roomCode === roomCode && prev.spaceId === spaceId
               ? prev
@@ -1040,6 +992,19 @@ export default function App() {
             setSavedSpaces((prev) => upsertSavedSpace(prev, { spaceId, roomCode }));
             setActiveSpaceId(spaceId);
           }
+          if (typeof window !== 'undefined') {
+            const targetHash = buildRoomHash(roomCode);
+            if (window.location.hash !== targetHash) {
+              const baseUrl = `${window.location.pathname}${window.location.search}${targetHash}`;
+              window.history.pushState({ triyugaRoom: roomCode }, '', baseUrl);
+            }
+          }
+          if (!wasAlreadyInThisRoom) {
+            showToast(formatJoinFeedback(roomCode, peerCount));
+          }
+        },
+        onRoomLockChange: (locked) => {
+          setRoomLocked(Boolean(locked));
         },
         onTransferConfirmed: (_peerId, fileId, direction) => {
           if (direction === 'send') {
@@ -1059,7 +1024,7 @@ export default function App() {
           if (pendingForPeer.length === 0) return;
 
           showToast(
-            `${peerName} reconnected — sending ${pendingForPeer.length} queued ${
+            `${peerName} reconnected — sending ${pendingForPeer.length} waiting ${
               pendingForPeer.length === 1 ? 'item' : 'items'
             }`
           );
@@ -1271,6 +1236,55 @@ export default function App() {
             // ignore malformed clip
           }
         },
+        onEdgePortal: (payload) => {
+          if (edgePortalClearTimerRef.current !== null) {
+            window.clearTimeout(edgePortalClearTimerRef.current);
+            edgePortalClearTimerRef.current = null;
+          }
+          if (!payload.active) {
+            activeIncomingFileRef.current = null;
+            setIncomingEdgePortal((prev) =>
+              prev ? { ...prev, active: true, phase: 'released' } : null
+            );
+            edgePortalClearTimerRef.current = window.setTimeout(() => {
+              setIncomingEdgePortal(null);
+            }, 340);
+            return;
+          }
+          if (activeIncomingFileRef.current !== payload.fileName) {
+            activeIncomingFileRef.current = payload.fileName;
+          }
+          setIncomingEdgePortal((prev) => ({
+            active: true,
+            edge: oppositeEdge(payload.edge),
+            progress: payload.progress,
+            yRatio: payload.yRatio,
+            fileName: payload.fileName,
+            fileSize: payload.fileSize,
+            itemKind: payload.itemKind,
+            senderName: payload.senderName,
+            thumbBase64:
+              payload.thumbBase64 ??
+              (prev && prev.fileName === payload.fileName ? prev.thumbBase64 : undefined),
+            phase: payload.phase,
+          }));
+          if (payload.phase === 'entering') {
+            edgePortalClearTimerRef.current = window.setTimeout(() => {
+              activeIncomingFileRef.current = null;
+              setIncomingEdgePortal((prev) =>
+                prev ? { ...prev, active: true, phase: 'released' } : null
+              );
+              edgePortalClearTimerRef.current = window.setTimeout(() => {
+                setIncomingEdgePortal(null);
+              }, 340);
+            }, 1150);
+          } else if (payload.phase === 'released') {
+            activeIncomingFileRef.current = null;
+            edgePortalClearTimerRef.current = window.setTimeout(() => {
+              setIncomingEdgePortal(null);
+            }, 340);
+          }
+        },
         getAutoAccept: () => autoAcceptRef.current,
         isPeerTrusted: (peerId) => trustedPeersRef.current.some((t) => t.peerId === peerId),
       }
@@ -1279,7 +1293,13 @@ export default function App() {
     meshRef.current = mesh;
     mesh.setWifiDiscovery(visibleOnWifiRef.current, displayNameRef.current, session.deviceKind);
     if (roomCodeRef.current) {
-      mesh.joinRoom(roomCodeRef.current, displayNameRef.current, session.deviceKind, spaceIdRef.current);
+      mesh.joinRoom(
+        roomCodeRef.current,
+        displayNameRef.current,
+        session.deviceKind,
+        spaceIdRef.current,
+        spaceIdRef.current ? 'reconnect' : 'join'
+      );
     }
 
     return () => {
@@ -1288,41 +1308,36 @@ export default function App() {
         meshRef.current = null;
       }
     };
-  }, [session.peerId, session.deviceKind, isDemoMode, showToast, upsertTransfer, recordHistory, notifyBackgroundEvent]);
+  }, [session.peerId, session.deviceKind, showToast, upsertTransfer, recordHistory, notifyBackgroundEvent]);
 
-  // Sync roomCode & Same Wi-Fi visibility transitions onto the persistent mesh
   useEffect(() => {
-    if (isDemoMode || !meshRef.current) return;
-    if (session.roomCode) {
-      meshRef.current.joinRoom(
-        session.roomCode,
+    if (!meshRef.current) return;
+    meshRef.current.setWifiDiscovery(visibleOnWifi, displayNameRef.current, session.deviceKind);
+  }, [visibleOnWifi, session.deviceKind]);
+
+  useEffect(() => {
+    const roomFromUrl = parseRoomCodeFromLocation(window.location.search, window.location.hash);
+    if (roomFromUrl) {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('room')) {
+        params.delete('room');
+        const nextUrl = `${window.location.pathname}${
+          params.toString() ? `?${params.toString()}` : ''
+        }${buildRoomHash(roomFromUrl)}`;
+        window.history.replaceState({ triyugaRoom: roomFromUrl }, '', nextUrl);
+      }
+      setJoinInput(roomFromUrl);
+      setJoinError(null);
+      setIsJoiningRoom(true);
+      meshRef.current?.joinRoom(
+        roomFromUrl,
         displayNameRef.current,
         session.deviceKind,
-        session.spaceId
+        undefined,
+        'join'
       );
-    } else {
-      meshRef.current.leaveRoom();
     }
-  }, [session.roomCode, session.spaceId, session.deviceKind, isDemoMode]);
-
-  useEffect(() => {
-    if (isDemoMode || !meshRef.current) return;
-    meshRef.current.setWifiDiscovery(visibleOnWifi, displayNameRef.current, session.deviceKind);
-  }, [visibleOnWifi, session.deviceKind, isDemoMode]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get('room');
-    if (roomParam && isValidRoomCode(roomParam)) {
-      setIsDemoMode(false);
-      setSession((prev) => ({ ...prev, roomCode: roomParam.trim(), spaceId: undefined }));
-      params.delete('room');
-      const nextUrl = `${window.location.pathname}${
-        params.toString() ? `?${params.toString()}` : ''
-      }`;
-      window.history.replaceState({}, '', nextUrl);
-    }
-  }, []);
+  }, [session.deviceKind]);
 
   const activeSpace = useMemo(
     () =>
@@ -1331,26 +1346,20 @@ export default function App() {
   );
 
   const visiblePeers = useMemo(() => {
-    if (isDemoMode) {
-      return DEMO_PEERS.map((p) =>
-        demoSpeakingPeerIds.has(p.peerId) ? { ...p, isSpeaking: true } : p
-      );
-    }
     if (!session.roomCode) return peers;
     const offlineSaved = computeOfflineSpacePeers(activeSpace, peers, session.peerId);
     return [...peers, ...offlineSaved];
-  }, [isDemoMode, demoSpeakingPeerIds, session.roomCode, session.peerId, peers, activeSpace]);
+  }, [session.roomCode, session.peerId, peers, activeSpace]);
 
-  const isWifiSession = !isDemoMode && !session.roomCode && peers.some((p) => p.isSameWifi);
-  const inRoom = Boolean(session.roomCode) || isDemoMode || isWifiSession;
+  const isWifiSession = !session.roomCode && peers.some((p) => p.isSameWifi);
+  const inRoom = Boolean(session.roomCode) || isWifiSession;
 
   const currentOutboxItems = useMemo(() => {
-    if (isDemoMode) return [];
     const targetSpaceId = activeSpaceId || session.spaceId;
     return targetSpaceId
       ? outboxItems.filter((item) => item.spaceId === targetSpaceId)
       : outboxItems;
-  }, [isDemoMode, activeSpaceId, session.spaceId, outboxItems]);
+  }, [activeSpaceId, session.spaceId, outboxItems]);
 
   const outboxCountsByPeerId = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1407,76 +1416,6 @@ export default function App() {
     [visiblePeers]
   );
 
-  const runDemoTransfer = useCallback(
-    (item: ShelfItem, targetPeerIds: string[]) => {
-      for (const peerId of targetPeerIds) {
-        const peer = DEMO_PEERS.find((p) => p.peerId === peerId);
-        if (!peer) continue;
-        const transferId = `${item.id}:${peerId}:send`;
-        const speedProfile = [
-          18 * 1024 * 1024,
-          31 * 1024 * 1024,
-          44 * 1024 * 1024,
-          52 * 1024 * 1024,
-          46 * 1024 * 1024,
-          48 * 1024 * 1024,
-        ];
-
-        const steps = [0.08, 0.24, 0.45, 0.68, 0.88, 1];
-        const timers: number[] = [];
-        steps.forEach((progress, idx) => {
-          const timer = window.setTimeout(() => {
-            const transferredBytes = Math.round(item.size * progress);
-            const simulatedSpeed = speedProfile[idx] ?? 42 * 1024 * 1024;
-            upsertTransfer({
-              id: transferId,
-              fileId: item.id,
-              peerId,
-              peerName: peer.displayName,
-              direction: 'send',
-              name: item.name,
-              size: item.size,
-              transferredBytes,
-              speedBytesPerSec: simulatedSpeed,
-              etaSeconds:
-                progress >= 1
-                  ? 0
-                  : computeTransferEtaSeconds(item.size - transferredBytes, simulatedSpeed),
-              progress,
-              status: progress >= 1 ? 'completed' : 'transferring',
-              encrypted: true,
-              updatedAt: Date.now(),
-            });
-            if (progress >= 1 && idx === steps.length - 1) {
-              demoTimersRef.current.delete(transferId);
-              triggerHaptic(12);
-              recordHistory({
-                id: `demo_sent_${item.id}_${peerId}_${Date.now()}`,
-                direction: 'send',
-                status: 'completed',
-                name: item.name,
-                size: item.size,
-                mimeType: item.mimeType,
-                itemKind: item.itemKind,
-                noteText: item.noteText,
-                peerName: peer.displayName,
-                peerId,
-                timestamp: Date.now(),
-                speedBytesPerSec: simulatedSpeed,
-                encrypted: true,
-                thumbBase64: item.thumbBase64,
-              });
-              showToast(`Dropped ${item.name} to ${peer.displayName}`);
-            }
-          }, idx * 460 + 40);
-          timers.push(timer);
-        });
-        demoTimersRef.current.set(transferId, timers);
-      }
-    },
-    [recordHistory, showToast, upsertTransfer]
-  );
-
   const handleClearPeerOutbox = useCallback(
     async (peerId: string) => {
       const targetSpaceId = activeSpaceIdRef.current || spaceIdRef.current;
@@ -1488,24 +1427,20 @@ export default function App() {
       if (targetSpaceId) {
         await clearOutboxForPeer(targetSpaceId, peerId);
       }
-      showToast('Queued delivery cancelled');
+      showToast('Cancelled offline send');
     },
     [showToast]
   );
 
   const sendItemToTarget = useCallback(
-    (item: ShelfItem, targetId: string) => {
+    (item: ShelfItem, targetId: string, opts?: { skipEdgePortal?: boolean }) => {
       const targetPeerIds = resolveTargetPeerIds(targetId);
       if (targetPeerIds.length === 0) return;
 
       triggerHaptic(12);
-      if (isDemoMode) {
-        setIncomingPreview(null);
-        runDemoTransfer(item, targetPeerIds);
-        return;
-      }
 
       const onlineIds: string[] = [];
+      const readyOnlineIds: string[] = [];
       const offlinePeers: ConnectedPeer[] = [];
       for (const pid of targetPeerIds) {
         const peerObj = visiblePeers.find((p) => p.peerId === pid);
@@ -1513,10 +1448,41 @@ export default function App() {
           offlinePeers.push(peerObj);
         } else {
           onlineIds.push(pid);
+          if (peerObj?.dataChannelOpen) {
+            readyOnlineIds.push(pid);
+          }
         }
       }
 
       if (onlineIds.length > 0) {
+        if (!opts?.skipEdgePortal && readyOnlineIds.length > 0) {
+          const orbRect = bubbleRefs.current.get(targetId)?.getBoundingClientRect();
+          const exitEdge =
+            orbRect && typeof window !== 'undefined'
+              ? computeOrbEdgeSide(orbRect.left + orbRect.width / 2, window.innerWidth)
+              : Math.random() < 0.5
+              ? 'right'
+              : 'left';
+          setSenderEdgeSlit({ edge: exitEdge, progress: 1, yRatio: 0.5 });
+          if (senderSlitClearTimerRef.current !== null) {
+            window.clearTimeout(senderSlitClearTimerRef.current);
+          }
+          senderSlitClearTimerRef.current = window.setTimeout(() => {
+            setSenderEdgeSlit(null);
+            senderSlitClearTimerRef.current = null;
+          }, 540);
+          meshRef.current?.sendEdgePortal(readyOnlineIds, {
+            active: true,
+            edge: exitEdge,
+            progress: 1,
+            yRatio: 0.5,
+            fileName: item.name,
+            fileSize: item.size,
+            itemKind: item.itemKind,
+            thumbBase64: sanitizeEdgePortalThumb(item.thumbBase64),
+            phase: 'entering',
+          });
+        }
         meshRef.current?.sendCommit(onlineIds, item);
       }
 
@@ -1543,11 +1509,11 @@ export default function App() {
           };
           setOutboxItems((prev) => [...prev, queued]);
           void enqueueOutboxItem(queued);
-          showToast(`Queued ${item.name} for ${peerObj.displayName}`);
+          showToast(`Will send ${item.name} to ${peerObj.displayName} when online (kept for 24 hours)`);
         }
       }
     },
-    [isDemoMode, resolveTargetPeerIds, runDemoTransfer, showToast, visiblePeers]
+    [resolveTargetPeerIds, showToast, visiblePeers]
   );
 
   const buildShelfItemsFromFiles = useCallback(
@@ -1607,26 +1573,10 @@ export default function App() {
 
   const handleCancelTransfer = useCallback(
     (transfer: ActiveTransfer) => {
-      if (isDemoMode) {
-        const timers = demoTimersRef.current.get(transfer.id);
-        if (timers) {
-          for (const t of timers) window.clearTimeout(t);
-          demoTimersRef.current.delete(transfer.id);
-        }
-        upsertTransfer({
-          ...transfer,
-          status: 'cancelled',
-          speedBytesPerSec: 0,
-          etaSeconds: 0,
-          updatedAt: Date.now(),
-        });
-        showToast(`Cancelled ${transfer.name}`);
-        return;
-      }
       meshRef.current?.cancelTransfer(transfer.fileId, transfer.peerId, transfer.direction);
       showToast(`Cancelled ${transfer.name}`);
     },
-    [isDemoMode, showToast, upsertTransfer]
+    [showToast]
   );
 
   const emitHoverPreview = useCallback(
@@ -1635,37 +1585,18 @@ export default function App() {
       if (targetPeerIds.length === 0) return;
 
       triggerHaptic(12);
-      if (isDemoMode) {
-        const targetLabel =
-          targetId === SEND_ALL_TARGET_ID
-            ? 'All devices'
-            : DEMO_PEERS.find((p) => p.peerId === targetId)?.displayName ?? 'Device';
-        setIncomingPreview({
-          fileId: item.id,
-          fromPeerId: 'demo_preview',
-          senderName: `${session.displayName} → ${targetLabel}`,
-          name: item.name,
-          size: item.size,
-          mimeType: item.mimeType,
-          thumbBase64: item.thumbBase64,
-          itemKind: item.itemKind,
-          noteText: item.noteText,
-        });
-      } else {
-        meshRef.current?.sendPreview(targetPeerIds, item);
-      }
+      meshRef.current?.sendPreview(targetPeerIds, item);
     },
-    [isDemoMode, resolveTargetPeerIds, session.displayName]
+    [resolveTargetPeerIds]
   );
 
   const emitHoverCancel = useCallback(
     (item: ShelfItem, targetId: string) => {
       const targetPeerIds = resolveTargetPeerIds(targetId);
       if (targetPeerIds.length === 0) return;
-      if (isDemoMode) setIncomingPreview(null);
-      else meshRef.current?.sendCancel(targetPeerIds, item.id);
+      meshRef.current?.sendCancel(targetPeerIds, item.id);
     },
-    [isDemoMode, resolveTargetPeerIds]
+    [resolveTargetPeerIds]
   );
 
   const handleStartCardDrag = useCallback(
@@ -1674,6 +1605,7 @@ export default function App() {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-drag="true"]')) return;
 
+      const isTouchLike = e.pointerType === 'touch' || e.pointerType === 'pen';
       const initial: DragState = {
         item,
         startX: e.clientX,
@@ -1687,17 +1619,41 @@ export default function App() {
       dragRef.current = initial;
 
       let rafPending = false;
-      let latestEvent: PointerEvent | null = null;
+      let latestEvent: { clientX: number; clientY: number } | null = null;
+      let cancelledForScroll = false;
+      let touchDragArmed = !isTouchLike;
+      let holdTimer: number | null = null;
+
+      const cleanupListeners = () => {
+        if (holdTimer !== null) {
+          window.clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        window.removeEventListener('touchmove', onTouchMove);
+      };
 
       const processMove = () => {
         rafPending = false;
         const moveEvent = latestEvent;
         const curr = dragRef.current;
-        if (!moveEvent || !curr) return;
+        if (!moveEvent || !curr || cancelledForScroll) return;
 
         const dx = moveEvent.clientX - curr.startX;
         const dy = moveEvent.clientY - curr.startY;
         const dist = Math.hypot(dx, dy);
+
+        if (!touchDragArmed) {
+          if (dist > 8) {
+            // User is scrolling the Shelf — release drag completely so native momentum scroll runs
+            cancelledForScroll = true;
+            dragRef.current = null;
+            cleanupListeners();
+          }
+          return;
+        }
 
         if (!curr.active && dist < 8) return;
         if (!curr.active) setSelectedForSendId(null);
@@ -1711,12 +1667,117 @@ export default function App() {
           moveEvent.clientX,
           moveEvent.clientY,
           bubbles,
-          44
+          84
         );
 
         if (nextHovered !== curr.hoveredTargetId) {
-          if (curr.hoveredTargetId) emitHoverCancel(curr.item, curr.hoveredTargetId);
-          if (nextHovered) emitHoverPreview(curr.item, nextHovered);
+          if (curr.hoveredTargetId) {
+            emitHoverCancel(curr.item, curr.hoveredTargetId);
+            const prevTargetIds = resolveTargetPeerIds(curr.hoveredTargetId);
+            if (prevTargetIds.length > 0) {
+              meshRef.current?.sendEdgePortal(prevTargetIds, {
+                active: false,
+                edge: 'right',
+                progress: 0,
+                yRatio: 0.5,
+                fileName: curr.item.name,
+                fileSize: curr.item.size,
+                itemKind: curr.item.itemKind,
+                phase: 'released',
+              });
+            }
+          }
+          if (nextHovered) {
+            emitHoverPreview(curr.item, nextHovered);
+            triggerHaptic(12);
+          }
+        }
+
+        const onlineIds = nextHovered ? resolveTargetPeerIds(nextHovered) : [];
+        const onlinePeers = visiblePeers.filter((p) => !p.isOfflineSaved);
+        let edgeState: {
+          edge: EdgePortalSide;
+          progress: number;
+          yRatio: number;
+          targetIds: string[];
+          fromEdge?: boolean;
+        } | null = null;
+        if (nextHovered && onlineIds.length > 0) {
+          const orbRect = bubbleRefs.current.get(nextHovered)?.getBoundingClientRect();
+          const orbCenterX = orbRect ? orbRect.left + orbRect.width / 2 : moveEvent.clientX;
+          edgeState = {
+            edge: computeOrbEdgeSide(orbCenterX, window.innerWidth),
+            progress: 0.85,
+            yRatio: clampYRatio(moveEvent.clientY, window.innerHeight),
+            targetIds: onlineIds,
+            fromEdge: false,
+          };
+        } else if (onlinePeers.length === 1) {
+          const draggedEdge = computeEdgeDragState(
+            moveEvent.clientX,
+            moveEvent.clientY,
+            window.innerWidth,
+            window.innerHeight
+          );
+          if (draggedEdge) {
+            edgeState = {
+              edge: draggedEdge.edge,
+              progress: draggedEdge.progress,
+              yRatio: draggedEdge.yRatio,
+              targetIds: [onlinePeers[0].peerId],
+              fromEdge: true,
+            };
+          }
+        }
+        if (edgeState) {
+          const enteringZone = !lastEdgeActiveRef.current;
+          if (enteringZone && senderSlitClearTimerRef.current !== null) {
+            window.clearTimeout(senderSlitClearTimerRef.current);
+            senderSlitClearTimerRef.current = null;
+          }
+          setSenderEdgeSlit({
+            edge: edgeState.edge,
+            progress: edgeState.progress,
+            yRatio: edgeState.yRatio,
+          });
+          const nowMs = Date.now();
+          if (enteringZone || !shouldThrottleEdgeUpdate(lastEdgeSentAtRef.current, nowMs)) {
+            lastEdgeSentAtRef.current = nowMs;
+            lastEdgeActiveRef.current = edgeState;
+            const shouldAttachThumb = lastEdgeThumbSentRef.current !== curr.item.id;
+            if (shouldAttachThumb) {
+              lastEdgeThumbSentRef.current = curr.item.id;
+            }
+            meshRef.current?.sendEdgePortal(edgeState.targetIds, {
+              active: true,
+              edge: edgeState.edge,
+              progress: edgeState.progress,
+              yRatio: edgeState.yRatio,
+              fileName: curr.item.name,
+              fileSize: curr.item.size,
+              itemKind: curr.item.itemKind,
+              thumbBase64: shouldAttachThumb
+                ? sanitizeEdgePortalThumb(curr.item.thumbBase64)
+                : undefined,
+              phase: 'peeking',
+            });
+          }
+        } else if (lastEdgeActiveRef.current) {
+          const prevActive = lastEdgeActiveRef.current;
+          lastEdgeActiveRef.current = null;
+          setSenderEdgeSlit(null);
+          if (prevActive.fromEdge && prevActive.targetIds.length > 0) {
+            meshRef.current?.sendEdgePortal(prevActive.targetIds, {
+              active: false,
+              edge: prevActive.edge,
+              progress: 0,
+              yRatio: prevActive.yRatio,
+              fileName: curr.item.name,
+              fileSize: curr.item.size,
+              itemKind: curr.item.itemKind,
+              phase: 'released',
+            });
+          }
         }
 
         const updated: DragState = {
@@ -1732,7 +1793,28 @@ export default function App() {
       };
 
       const onMove = (moveEvent: PointerEvent) => {
-        latestEvent = moveEvent;
+        latestEvent = { clientX: moveEvent.clientX, clientY: moveEvent.clientY };
+        if (!touchDragArmed) {
+          if (Math.hypot(moveEvent.clientX - initial.startX, moveEvent.clientY - initial.startY) > 8) {
+            cancelledForScroll = true;
+            dragRef.current = null;
+            cleanupListeners();
+          }
+          return;
+        }
+        if (!rafPending) {
+          rafPending = true;
+          window.requestAnimationFrame(processMove);
+        }
+      };
+
+      const onTouchMove = (touchEvent: TouchEvent) => {
+        if (!touchDragArmed) return;
+        if (touchEvent.touches.length === 0) return;
+        // Once long-press drag is armed on touch, prevent page/drawer scroll while dragging to an orb
+        touchEvent.preventDefault();
+        const t = touchEvent.touches[0];
+        latestEvent = { clientX: t.clientX, clientY: t.clientY };
         if (!rafPending) {
           rafPending = true;
           window.requestAnimationFrame(processMove);
@@ -1740,118 +1822,211 @@ export default function App() {
       };
 
       const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
+        cleanupListeners();
 
         const finished = dragRef.current;
         dragRef.current = null;
         setDragState(null);
 
-        if (!finished || !finished.active) return;
+        const prevEdge = lastEdgeActiveRef.current;
+        const alreadySentThumb =
+          Boolean(finished) && lastEdgeThumbSentRef.current === finished?.item.id;
+        lastEdgeActiveRef.current = null;
+        lastEdgeThumbSentRef.current = null;
+
+        if (!finished || !finished.active) {
+          setSenderEdgeSlit(null);
+          return;
+        }
 
         lastDragEndedAtRef.current = Date.now();
         if (finished.hoveredTargetId) {
+          const onlineIds = resolveTargetPeerIds(finished.hoveredTargetId);
+          const readyOnlineIds = onlineIds.filter((pid) =>
+            visiblePeers.some((p) => p.peerId === pid && !p.isOfflineSaved && p.dataChannelOpen)
+          );
+          const commitEdge = prevEdge?.edge ?? 'right';
+          if (readyOnlineIds.length > 0) {
+            setSenderEdgeSlit({ edge: commitEdge, progress: 1, yRatio: 0.5 });
+            if (senderSlitClearTimerRef.current !== null) {
+              window.clearTimeout(senderSlitClearTimerRef.current);
+            }
+            senderSlitClearTimerRef.current = window.setTimeout(() => {
+              setSenderEdgeSlit(null);
+              senderSlitClearTimerRef.current = null;
+            }, 540);
+            meshRef.current?.sendEdgePortal(readyOnlineIds, {
+              active: true,
+              edge: commitEdge,
+              progress: 1,
+              yRatio: 0.5,
+              fileName: finished.item.name,
+              fileSize: finished.item.size,
+              itemKind: finished.item.itemKind,
+              thumbBase64: !alreadySentThumb
+                ? sanitizeEdgePortalThumb(finished.item.thumbBase64)
+                : undefined,
+              phase: 'entering',
+            });
+          } else {
+            setSenderEdgeSlit(null);
+          }
           if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
           setIncomingPreview(null);
-          sendItemToTarget(finished.item, finished.hoveredTargetId);
-        } else if (isDemoMode) {
+          sendItemToTarget(finished.item, finished.hoveredTargetId, {
+            skipEdgePortal: readyOnlineIds.length > 0,
+          });
+        } else if (
+          prevEdge?.fromEdge &&
+          prevEdge.progress >= EDGE_PORTAL_COMMIT_THRESHOLD &&
+          prevEdge.targetIds.length === 1
+        ) {
+          const targetPeerId = prevEdge.targetIds[0];
+          const isTargetReady = visiblePeers.some(
+            (p) => p.peerId === targetPeerId && !p.isOfflineSaved && p.dataChannelOpen
+          );
+          if (isTargetReady) {
+            setSenderEdgeSlit({ edge: prevEdge.edge, progress: 1, yRatio: prevEdge.yRatio });
+            if (senderSlitClearTimerRef.current !== null) {
+              window.clearTimeout(senderSlitClearTimerRef.current);
+            }
+            senderSlitClearTimerRef.current = window.setTimeout(() => {
+              setSenderEdgeSlit(null);
+              senderSlitClearTimerRef.current = null;
+            }, 540);
+            meshRef.current?.sendEdgePortal([targetPeerId], {
+              active: true,
+              edge: prevEdge.edge,
+              progress: 1,
+              yRatio: prevEdge.yRatio,
+              fileName: finished.item.name,
+              fileSize: finished.item.size,
+              itemKind: finished.item.itemKind,
+              thumbBase64: !alreadySentThumb
+                ? sanitizeEdgePortalThumb(finished.item.thumbBase64)
+                : undefined,
+              phase: 'entering',
+            });
+          } else {
+            setSenderEdgeSlit(null);
+          }
+          if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
           setIncomingPreview(null);
+          sendItemToTarget(finished.item, targetPeerId, { skipEdgePortal: isTargetReady });
+        } else {
+          setSenderEdgeSlit(null);
+          if (prevEdge?.fromEdge && prevEdge.targetIds.length > 0) {
+            meshRef.current?.sendEdgePortal(prevEdge.targetIds, {
+              active: false,
+              edge: prevEdge.edge,
+              progress: 0,
+              yRatio: prevEdge.yRatio,
+              fileName: finished.item.name,
+              fileSize: finished.item.size,
+              itemKind: finished.item.itemKind,
+              phase: 'released',
+            });
+          }
         }
       };
+
+      if (isTouchLike) {
+        holdTimer = window.setTimeout(() => {
+          holdTimer = null;
+          if (cancelledForScroll || !dragRef.current) return;
+          touchDragArmed = true;
+          triggerHaptic(18);
+          setSelectedForSendId(null);
+          const activated: DragState = { ...dragRef.current, active: true };
+          dragRef.current = activated;
+          setDragState(activated);
+          window.addEventListener('touchmove', onTouchMove, { passive: false });
+        }, 220);
+      }
 
       window.addEventListener('pointermove', onMove, { passive: true });
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [emitHoverCancel, emitHoverPreview, isDemoMode, sendItemToTarget]
+    [emitHoverCancel, emitHoverPreview, resolveTargetPeerIds, sendItemToTarget, visiblePeers]
   );
+
+  const resetTransientRoomState = useCallback(() => {
+    stopAllStudioStreams();
+    revokeOwnedVoiceUrls();
+    setWhiteboardStrokes([]);
+    setShelfOpen(false);
+    setChatOpen(false);
+    setStudioOpen(false);
+    setChatMessages([]);
+    setChatUnreadCount(0);
+    setIncomingClipboard(null);
+    setRecentCompletedDrop(null);
+    setIncomingRing(null);
+    setRingingPeerIds(new Set());
+    ringChime.stop();
+    setTransfers([]);
+    setIncomingOffers([]);
+    setIncomingPreview(null);
+    if (edgePortalClearTimerRef.current !== null) {
+      window.clearTimeout(edgePortalClearTimerRef.current);
+      edgePortalClearTimerRef.current = null;
+    }
+    setIncomingEdgePortal(null);
+    setSenderEdgeSlit(null);
+    lastEdgeActiveRef.current = null;
+    lastEdgeThumbSentRef.current = null;
+  }, [revokeOwnedVoiceUrls, stopAllStudioStreams]);
 
   const handleCreateRoom = () => {
     triggerHaptic(12);
     const code = generateRoomCode();
     const nextSpaceId = keepPaired ? createSpaceId() : undefined;
-    stopAllStudioStreams();
-    revokeOwnedVoiceUrls();
-    setWhiteboardStrokes([]);
-    setIsDemoMode(false);
-    setShelfOpen(false);
-    setChatOpen(false);
-    setStudioOpen(false);
-    setChatMessages([]);
-    setChatUnreadCount(0);
-    setIncomingClipboard(null);
-    setRecentCompletedDrop(null);
-    setIncomingRing(null);
-    setRingingPeerIds(new Set());
-    ringChime.stop();
-    setTransfers([]);
-    setIncomingOffers([]);
-    setIncomingPreview(null);
-    if (nextSpaceId) {
-      setSavedSpaces((prev) => upsertSavedSpace(prev, { spaceId: nextSpaceId, roomCode: code }));
-      setActiveSpaceId(nextSpaceId);
-    }
-    setSession((prev) => ({ ...prev, roomCode: code, spaceId: nextSpaceId }));
+    resetTransientRoomState();
+    setJoinError(null);
+    setRoomLocked(false);
+    setIsJoiningRoom(true);
+    meshRef.current?.joinRoom(
+      code,
+      displayNameRef.current,
+      session.deviceKind,
+      nextSpaceId,
+      'create'
+    );
   };
 
   const handleJoinRoom = (rawCode: string) => {
     const normalized = normalizeRoomCode(rawCode);
     if (!isValidRoomCode(normalized)) {
-      showToast('Enter a valid 6-digit room code.', 'error');
+      setJoinError('Enter a valid 6-digit room code.');
       return;
     }
     triggerHaptic(12);
-    const existingSaved = savedSpaces.find((s) => s.roomCode === normalized);
-    const nextSpaceId = existingSaved?.spaceId;
-    stopAllStudioStreams();
-    revokeOwnedVoiceUrls();
-    setWhiteboardStrokes([]);
-    setIsDemoMode(false);
-    setShelfOpen(false);
-    setChatOpen(false);
-    setStudioOpen(false);
-    setChatMessages([]);
-    setChatUnreadCount(0);
-    setIncomingClipboard(null);
-    setRecentCompletedDrop(null);
-    setIncomingRing(null);
-    setRingingPeerIds(new Set());
-    ringChime.stop();
-    setTransfers([]);
-    setIncomingOffers([]);
-    setIncomingPreview(null);
-    setJoinInput('');
-    if (nextSpaceId) {
-      setActiveSpaceId(nextSpaceId);
-    }
-    setSession((prev) => ({ ...prev, roomCode: normalized, spaceId: nextSpaceId }));
+    resetTransientRoomState();
+    setJoinError(null);
+    setIsJoiningRoom(true);
+    meshRef.current?.joinRoom(
+      normalized,
+      displayNameRef.current,
+      session.deviceKind,
+      undefined,
+      'join'
+    );
   };
 
   const handleReconnectSpace = (space: SavedSpace) => {
     triggerHaptic(12);
-    stopAllStudioStreams();
-    revokeOwnedVoiceUrls();
-    setWhiteboardStrokes([]);
-    setIsDemoMode(false);
-    setShelfOpen(false);
-    setChatOpen(false);
-    setStudioOpen(false);
-    setChatMessages([]);
-    setChatUnreadCount(0);
-    setIncomingClipboard(null);
-    setRecentCompletedDrop(null);
-    setIncomingRing(null);
-    setRingingPeerIds(new Set());
-    ringChime.stop();
-    setTransfers([]);
-    setIncomingOffers([]);
-    setIncomingPreview(null);
+    resetTransientRoomState();
+    setJoinError(null);
+    setIsJoiningRoom(true);
     setActiveSpaceId(space.spaceId);
-    setSavedSpaces((prev) =>
-      upsertSavedSpace(prev, { spaceId: space.spaceId, roomCode: space.roomCode })
+    meshRef.current?.joinRoom(
+      space.roomCode,
+      displayNameRef.current,
+      session.deviceKind,
+      space.spaceId,
+      'reconnect'
     );
-    setSession((prev) => ({ ...prev, roomCode: space.roomCode, spaceId: space.spaceId }));
   };
 
   const handleForgetSpace = async (spaceId: string) => {
@@ -1860,6 +2035,7 @@ export default function App() {
     await clearOutboxForSpace(spaceId);
     if (activeSpaceId === spaceId || session.spaceId === spaceId) {
       setActiveSpaceId(null);
+      setRoomLocked(false);
       if (session.roomCode) {
         meshRef.current?.leaveRoom();
         setSession((prev) => ({ ...prev, roomCode: '', spaceId: undefined }));
@@ -1869,7 +2045,7 @@ export default function App() {
   };
 
   const handleToggleNotifications = async (forceEnable?: boolean) => {
-    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    if (typeof window === 'undefined' || !('Notification' in window) || typeof Notification === 'undefined') {
       setNotificationPermission('unsupported');
       return;
     }
@@ -1893,60 +2069,13 @@ export default function App() {
       return;
     }
     if (Notification.permission === 'denied') {
-      showToast('Notifications blocked in browser settings', 'error');
+      showToast('Allow notifications in your browser settings to get background alerts.', 'error');
       return;
     }
     setNotificationsEnabled((prev) => (typeof forceEnable === 'boolean' ? forceEnable : !prev));
   };
 
-  const handleToggleDemo = () => {
-    triggerHaptic(12);
-    stopAllStudioStreams();
-    revokeOwnedVoiceUrls();
-    if (isDemoMode) {
-      setIsDemoMode(false);
-      setShelfOpen(false);
-      setChatOpen(false);
-      setStudioOpen(false);
-      setChatMessages([]);
-      setChatUnreadCount(0);
-      setWhiteboardStrokes([]);
-      setIncomingClipboard(null);
-      setRecentCompletedDrop(null);
-      setIncomingRing(null);
-      setRingingPeerIds(new Set());
-      ringChime.stop();
-      setIncomingPreview(null);
-      setTransfers([]);
-      setShelfItems((prev) => prev.filter((item) => !item.isDemoSample));
-    } else {
-      meshRef.current?.leaveRoom();
-      setSession((prev) => ({ ...prev, roomCode: '', spaceId: undefined }));
-      setIsDemoMode(true);
-      setShelfOpen(false);
-      setChatOpen(false);
-      setStudioOpen(false);
-      setChatMessages(createDemoChatMessages());
-      setChatUnreadCount(1);
-      setWhiteboardStrokes(createDemoWhiteboardStrokes());
-      setIncomingClipboard(null);
-      setRecentCompletedDrop(null);
-      setIncomingRing(null);
-      setRingingPeerIds(new Set());
-      setTransfers([]);
-      setIncomingPreview(null);
-      setShelfItems((prev) => {
-        const nonDemo = prev.filter((item) => !item.isDemoSample);
-        return nonDemo.length > 0 ? nonDemo : createDemoShelfItems();
-      });
-    }
-  };
-
-  const handleLeaveRoom = () => {
-    if (isDemoMode) {
-      handleToggleDemo();
-      return;
-    }
+  const handleLeaveRoom = useCallback((opts?: { skipHistoryReset?: boolean }) => {
     if (isWifiSession && !session.roomCode) {
       setVisibleOnWifi(false);
       showToast('Paused Same Wi-Fi discovery');
@@ -1958,7 +2087,11 @@ export default function App() {
       setOutboxItems((prev) => prev.filter((item) => item.spaceId !== forgettingSpaceId));
       void clearOutboxForSpace(forgettingSpaceId);
     }
+    setLeaveConfirmOpen(false);
     setActiveSpaceId(null);
+    setRoomLocked(false);
+    setIsJoiningRoom(false);
+    setJoinError(null);
     stopAllStudioStreams();
     revokeOwnedVoiceUrls();
     setWhiteboardStrokes([]);
@@ -1979,7 +2112,32 @@ export default function App() {
     setTransfers([]);
     setIncomingPreview(null);
     setIncomingOffers([]);
+
+    if (!opts?.skipHistoryReset && typeof window !== 'undefined' && window.location.hash.startsWith('#room-')) {
+      const cleanUrl = `${window.location.pathname}${window.location.search}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+  }, [activeSpaceId, isWifiSession, revokeOwnedVoiceUrls, session.roomCode, session.spaceId, showToast, stopAllStudioStreams]);
+
+  const handleRequestLeaveRoom = () => {
+    if (isWifiSession && !session.roomCode) {
+      handleLeaveRoom();
+      return;
+    }
+    setLeaveConfirmOpen(true);
   };
+
+  // Browser Back / Android swipe-back leaves the active room cleanly instead of exiting the app
+  useEffect(() => {
+    const onPopState = () => {
+      const hashRoom = parseRoomCodeFromLocation('', window.location.hash);
+      if (!hashRoom && roomCodeRef.current) {
+        handleLeaveRoom({ skipHistoryReset: true });
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleLeaveRoom]);
 
   const handleRenameDevice = (nextRaw: string) => {
     const clean = sanitizeDisplayName(nextRaw);
@@ -1987,20 +2145,21 @@ export default function App() {
     try {
       localStorage.setItem(DEVICE_NAME_KEY, clean);
       localStorage.setItem(DEVICE_KIND_KEY, session.deviceKind);
-      localStorage.setItem(DEVICE_ONBOARDED_KEY, 'true');
     } catch {
       // ignore
     }
-    setNeedsDeviceOnboarding(false);
     meshRef.current?.renameSelf(clean);
   };
 
   const handleAddFilesToShelf = async (fileList: FileList | File[]) => {
     const added = await buildShelfItemsFromFiles(fileList);
-    if (added.length > 0) setShelfItems((prev) => [...added, ...prev]);
+    if (added.length > 0) {
+      setShelfItems((prev) => [...added, ...prev]);
+      void saveShelfItems(added);
+    }
   };
 
-  const handleAddNote = (text: string) => {
+  const handleAddNote = useCallback((text: string) => {
     const item: ShelfItem = {
       id: createItemId('note'),
       itemKind: 'note',
@@ -2011,7 +2170,70 @@ export default function App() {
       createdAt: Date.now(),
     };
     setShelfItems((prev) => [item, ...prev]);
-  };
+    void saveShelfItems([item]);
+  }, []);
+
+  const shelfHydratedRef = useRef(false);
+  const shareTargetCheckedRef = useRef(false);
+  const pendingShareShelfOpenRef = useRef(false);
+
+  // Restore persisted Shelf items from IndexedDB so refreshing never wipes them
+  useEffect(() => {
+    if (shelfHydratedRef.current) return;
+    shelfHydratedRef.current = true;
+    void (async () => {
+      const saved = await loadStoredShelf();
+      if (saved.length === 0) return;
+      setShelfItems((prev) => {
+        const existingIds = new Set(prev.map((i) => i.id));
+        const uniqueSaved = saved.filter((i) => !existingIds.has(i.id));
+        if (uniqueSaved.length === 0) return prev;
+        return [...prev, ...uniqueSaved].sort((a, b) => b.createdAt - a.createdAt);
+      });
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (shareTargetCheckedRef.current) return;
+    shareTargetCheckedRef.current = true;
+    const fromShareUrl = isShareTargetUrl(window.location.search);
+    if (fromShareUrl) {
+      try {
+        window.history.replaceState(null, '', stripShareTargetParam(window.location.href));
+      } catch {
+        // ignore history error
+      }
+    }
+    void (async () => {
+      const payload = await consumePendingShareTarget();
+      if (!payload) return;
+      if (payload.files.length > 0) {
+        const added = await buildShelfItemsFromFiles(payload.files);
+        if (added.length === 0) return;
+        setShelfItems((prev) => [...added, ...prev]);
+        void saveShelfItems(added);
+        pendingShareShelfOpenRef.current = true;
+        setShelfOpen(true);
+        showToast(
+          added.length === 1
+            ? `Ready to send ${added[0].name}`
+            : `Ready to send ${added.length} shared items`
+        );
+      } else if (payload.noteText) {
+        handleAddNote(payload.noteText);
+        pendingShareShelfOpenRef.current = true;
+        setShelfOpen(true);
+        showToast('Added shared link to Shelf');
+      }
+    })();
+  }, [buildShelfItemsFromFiles, handleAddNote, showToast]);
+
+  useEffect(() => {
+    if (inRoom && pendingShareShelfOpenRef.current && shelfItems.length > 0) {
+      pendingShareShelfOpenRef.current = false;
+      setShelfOpen(true);
+    }
+  }, [inRoom, shelfItems.length]);
 
   const handleRemoveShelfItem = (id: string) => {
     setShelfItems((prev) => {
@@ -2021,8 +2243,53 @@ export default function App() {
       }
       return prev.filter((i) => i.id !== id);
     });
+    void deleteStoredShelfItem(id);
     if (selectedForSendId === id) setSelectedForSendId(null);
   };
+
+  const handleRemoveShelfItems = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setShelfItems((prev) => {
+      for (const item of prev) {
+        if (idSet.has(item.id) && item.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      return prev.filter((i) => !idSet.has(i.id));
+    });
+    void deleteStoredShelfItems(ids);
+    if (selectedForSendId && idSet.has(selectedForSendId)) setSelectedForSendId(null);
+    showToast(ids.length === 1 ? 'Removed 1 item' : `Removed ${ids.length} items`);
+  };
+
+  const handleClearShelf = () => {
+    pendingShareShelfOpenRef.current = false;
+    setShelfItems((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      return [];
+    });
+    void clearStoredShelf();
+    setSelectedForSendId(null);
+    showToast('Shelf cleared');
+  };
+
+  const handleSendBatchToTarget = useCallback(
+    (batch: ShelfItem[], targetId: string) => {
+      if (batch.length === 0) return;
+      batch.forEach((item, index) => {
+        sendItemToTarget(item, targetId, { skipEdgePortal: index > 0 });
+      });
+      if (batch.length > 1) {
+        showToast(`Sending ${batch.length} items`);
+      }
+    },
+    [sendItemToTarget, showToast]
+  );
 
   const handleAcceptOnce = (offer: IncomingOffer) => {
     triggerHaptic(12);
@@ -2111,26 +2378,8 @@ export default function App() {
     if (targetPeerIds.length === 0) return;
     const id = createItemId('clip');
     triggerHaptic(12);
-    if (isDemoMode) {
-      const targetName =
-        targetId === SEND_ALL_TARGET_ID
-          ? 'All devices'
-          : DEMO_PEERS.find((p) => p.peerId === targetId)?.displayName ?? 'Device';
-      showToast(`Sent clipboard snippet to ${targetName}`);
-      // Also showcase the receiver banner smoothly in Demo mode
-      window.setTimeout(() => {
-        setIncomingClipboard({
-          id,
-          fromPeerId: 'demo_macbook',
-          senderName: 'MacBook Pro (Demo)',
-          text,
-          receivedAt: Date.now(),
-        });
-      }, 320);
-    } else {
-      meshRef.current?.sendClipboard(targetPeerIds, id, text);
-      showToast('Clipboard snippet sent');
-    }
+    meshRef.current?.sendClipboard(targetPeerIds, id, text);
+    showToast('Clipboard snippet sent');
   };
 
   const handleSendChatMessage = (text: string) => {
@@ -2145,10 +2394,8 @@ export default function App() {
       sentAt,
     };
     setChatMessages((prev) => [...prev, localMsg]);
-    if (!isDemoMode) {
-      const peerIds = peers.map((p) => p.peerId);
-      meshRef.current?.sendChatMessage(peerIds, { id: msgId, text, sentAt });
-    }
+    const peerIds = peers.map((p) => p.peerId);
+    meshRef.current?.sendChatMessage(peerIds, { id: msgId, text, sentAt });
   };
 
   const handleToggleRingPeer = (peerId: string) => {
@@ -2164,23 +2411,6 @@ export default function App() {
       else next.add(peerId);
       return next;
     });
-
-    if (isDemoMode) {
-      if (isCurrentlyRinging) {
-        ringChime.stop();
-        showToast(`Stopped ringing ${peer.displayName}`);
-      } else {
-        ringChime.start(() => {
-          setRingingPeerIds((prev) => {
-            const next = new Set(prev);
-            next.delete(peerId);
-            return next;
-          });
-        });
-        showToast(`Ringing ${peer.displayName} (preview chime)`);
-      }
-      return;
-    }
 
     meshRef.current?.sendRingCommand(peerId, cmdId, nextAction);
     showToast(isCurrentlyRinging ? `Stopped ringing ${peer.displayName}` : `Ringing ${peer.displayName}…`);
@@ -2205,8 +2435,7 @@ export default function App() {
 
   const handleStartScreenCast = useCallback(async () => {
     setMediaError(null);
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-      setMediaError('Screen casting is not supported in this browser.');
+    if (!isScreenCastSupported()) {
       return;
     }
     try {
@@ -2214,6 +2443,10 @@ export default function App() {
         video: true,
         audio: true,
       });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       localScreenStreamRef.current = stream;
       setLocalScreenStream(stream);
       const videoTrack = stream.getVideoTracks()[0];
@@ -2222,19 +2455,17 @@ export default function App() {
           handleStopScreenCast();
         };
       }
-      if (!isDemoMode) {
-        meshRef.current?.startMediaStream('screen', stream);
-      }
+      meshRef.current?.startMediaStream('screen', stream);
       showToast('Casting screen live');
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError') {
-        setMediaError('Screen share permission was cancelled or denied.');
+        setMediaError('Allow screen sharing access in your browser to cast your screen.');
       } else {
-        setMediaError('Could not start screen casting.');
+        setMediaError('Could not share your screen right now.');
       }
     }
-  }, [handleStopScreenCast, isDemoMode, showToast]);
+  }, [handleStopScreenCast, showToast]);
 
   const handleStopCameraCast = useCallback(() => {
     if (localCameraStreamRef.current) {
@@ -2250,7 +2481,7 @@ export default function App() {
       const nextFacing = facingOverride ?? cameraFacing;
       setMediaError(null);
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-        setMediaError('Camera access is not supported in this browser.');
+        setMediaError('Camera access is unavailable in this browser.');
         return;
       }
       try {
@@ -2258,6 +2489,10 @@ export default function App() {
           video: { facingMode: { ideal: nextFacing } },
           audio: false,
         });
+        if (!isMountedRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         localCameraStreamRef.current = stream;
         setLocalCameraStream(stream);
         const videoTrack = stream.getVideoTracks()[0];
@@ -2266,20 +2501,18 @@ export default function App() {
             handleStopCameraCast();
           };
         }
-        if (!isDemoMode) {
-          meshRef.current?.startMediaStream('camera', stream, nextFacing);
-        }
+        meshRef.current?.startMediaStream('camera', stream, nextFacing);
         showToast(`Streaming ${nextFacing === 'environment' ? 'back' : 'front'} camera`);
       } catch (err) {
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError') {
-          setMediaError('Camera permission was denied.');
+          setMediaError('Allow camera access in your browser to stream video.');
         } else {
-          setMediaError('Could not open camera.');
+          setMediaError('Could not open your camera right now.');
         }
       }
     },
-    [cameraFacing, handleStopCameraCast, isDemoMode, showToast]
+    [cameraFacing, handleStopCameraCast, showToast]
   );
 
   const handleFlipCamera = useCallback(async () => {
@@ -2293,6 +2526,10 @@ export default function App() {
         video: { facingMode: { ideal: nextFacing } },
         audio: false,
       });
+      if (!isMountedRef.current || !localCameraStreamRef.current) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const nextTrack = nextStream.getVideoTracks()[0];
       if (!nextTrack) {
         nextStream.getTracks().forEach((t) => t.stop());
@@ -2306,14 +2543,12 @@ export default function App() {
       prevStream.addTrack(nextTrack);
       nextTrack.onended = () => handleStopCameraCast();
       setLocalCameraStream(new MediaStream(prevStream.getTracks()));
-      if (!isDemoMode) {
-        await meshRef.current?.replaceVideoTrack('camera', nextTrack, nextFacing);
-      }
+      await meshRef.current?.replaceVideoTrack('camera', nextTrack, nextFacing);
       showToast(`Switched to ${nextFacing === 'environment' ? 'back' : 'front'} camera`);
     } catch {
-      setMediaError('Could not switch camera lens.');
+      setMediaError('Could not switch camera right now.');
     }
-  }, [cameraFacing, handleStopCameraCast, isDemoMode, showToast]);
+  }, [cameraFacing, handleStopCameraCast, showToast]);
 
   const appendLocalVoiceClip = useCallback(
     async (blob: Blob, durationMs: number) => {
@@ -2343,7 +2578,7 @@ export default function App() {
       if (!chatOpenRef.current) setChatUnreadCount((c) => c + 1);
       showToast('Voice clip dropped in Room Chat');
 
-      if (!isDemoMode && peers.length > 0) {
+      if (peers.length > 0) {
         try {
           const dataBase64 = await blobToBase64(blob);
           if (dataBase64.length <= MAX_VOICE_CLIP_BASE64_LEN) {
@@ -2352,14 +2587,14 @@ export default function App() {
               { id: clipId, mimeType, durationMs, dataBase64, sentAt }
             );
           } else {
-            showToast('Voice clip kept locally (too large to relay)', 'error');
+            showToast('Voice clip kept on this device (too long to send)', 'error');
           }
         } catch {
           // ignore
         }
       }
     },
-    [isDemoMode, peers, session.displayName, session.peerId, showToast]
+    [peers, session.displayName, session.peerId, showToast]
   );
 
   const handleTalkPressStart = useCallback(async () => {
@@ -2368,13 +2603,8 @@ export default function App() {
     setLocalWalkieActive(true);
     triggerHaptic(12);
 
-    if (isDemoMode) {
-      setDemoSpeakingPeerIds(new Set(['demo_pixel']));
-      return;
-    }
-
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      setMediaError('Microphone is not supported in this browser.');
+      setMediaError('Microphone access is unavailable in this browser.');
       setLocalWalkieActive(false);
       voicePressActiveRef.current = false;
       return;
@@ -2382,7 +2612,7 @@ export default function App() {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      if (!voicePressActiveRef.current) {
+      if (!isMountedRef.current || !voicePressActiveRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -2410,27 +2640,16 @@ export default function App() {
         }
       }
     } catch {
-      setMediaError('Microphone permission was denied.');
+      setMediaError('Allow microphone access in your browser to use Walkie-Talkie.');
       setLocalWalkieActive(false);
       voicePressActiveRef.current = false;
     }
-  }, [isDemoMode]);
+  }, []);
 
   const handleTalkPressEnd = useCallback(
     (durationMs: number) => {
       voicePressActiveRef.current = false;
       setLocalWalkieActive(false);
-
-      if (isDemoMode) {
-        setDemoSpeakingPeerIds(new Set());
-        if (isVoiceClipTap(durationMs)) {
-          const wav = createSynthesizedVoiceClipBlob(Math.max(450, Math.min(800, durationMs + 300)));
-          void appendLocalVoiceClip(wav, Math.max(500, durationMs));
-        } else {
-          showToast('Live audio preview ended');
-        }
-        return;
-      }
 
       const recorder = voiceRecorderRef.current;
       voiceRecorderRef.current = null;
@@ -2464,27 +2683,27 @@ export default function App() {
       }
       finishTracks();
     },
-    [appendLocalVoiceClip, isDemoMode, showToast]
+    [appendLocalVoiceClip]
   );
 
   const handleCommitStroke = useCallback(
     (stroke: WhiteboardStroke) => {
       setWhiteboardStrokes((prev) => [...prev, stroke]);
-      if (!isDemoMode && peers.length > 0) {
+      if (peers.length > 0) {
         meshRef.current?.sendWhiteboardStroke(
           peers.map((p) => p.peerId),
           stroke
         );
       }
     },
-    [isDemoMode, peers]
+    [peers]
   );
 
   const handleUndoStroke = useCallback(() => {
     setWhiteboardStrokes((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      if (!isDemoMode && peers.length > 0) {
+      if (peers.length > 0) {
         meshRef.current?.sendWhiteboardUndo(
           peers.map((p) => p.peerId),
           last.id
@@ -2492,17 +2711,17 @@ export default function App() {
       }
       return prev.slice(0, -1);
     });
-  }, [isDemoMode, peers]);
+  }, [peers]);
 
   const handleClearBoard = useCallback(() => {
     setWhiteboardStrokes([]);
-    if (!isDemoMode && peers.length > 0) {
+    if (peers.length > 0) {
       meshRef.current?.sendWhiteboardClear(peers.map((p) => p.peerId));
     }
-  }, [isDemoMode, peers]);
+  }, [peers]);
 
   return (
-    <div className="relative min-h-[100dvh] text-slate-900 dark:text-white flex flex-col overflow-x-hidden">
+    <div className="relative min-h-[100dvh] text-[#000000] dark:text-[#FFFFFF] flex flex-col overflow-x-hidden">
       <LiquidGlassFilters />
       <AmbientBackdrop />
 
@@ -2528,7 +2747,6 @@ export default function App() {
 
       <DynamicIsland
         inRoom={inRoom}
-        isDemoMode={isDemoMode}
         isWifiMode={isWifiSession}
         roomCode={session.roomCode}
         signalState={signalState}
@@ -2548,7 +2766,6 @@ export default function App() {
         toast={toast}
         showNotifPrompt={
           inRoom &&
-          !isDemoMode &&
           notificationPermission === 'default' &&
           !notifBannerDismissed
         }
@@ -2575,7 +2792,8 @@ export default function App() {
             document.body.appendChild(anchor);
             anchor.click();
             anchor.remove();
-            window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+            const timer = window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+            downloadRevokeTimersRef.current.push(timer);
           }
           setRecentCompletedDrop(null);
           showToast(`Saved ${drop.name}`);
@@ -2607,12 +2825,12 @@ export default function App() {
             // ignore
           }
         }}
-        onLeaveRoom={handleLeaveRoom}
-        onExitDemo={handleToggleDemo}
+        onLeaveRoom={handleRequestLeaveRoom}
         onCreateRoom={handleCreateRoom}
         onOpenScanner={() => setScannerModalOpen(true)}
-        onToggleDemo={handleToggleDemo}
         onCopiedRoomCode={() => showToast('Room code copied')}
+        roomLocked={roomLocked}
+        onToggleRoomLock={(nextLocked) => meshRef.current?.setRoomLocked(nextLocked)}
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
       />
@@ -2621,141 +2839,156 @@ export default function App() {
         className={`relative z-10 flex-1 flex flex-col w-full ${
           inRoom
             ? 'pt-[calc(env(safe-area-inset-top)+60px)] pb-[96px]'
-            : 'pt-[calc(env(safe-area-inset-top)+62px)] pb-[128px] px-4 sm:px-6 justify-start lg:justify-center'
+            : 'pt-[calc(env(safe-area-inset-top)+68px)] pb-[106px] px-5 sm:px-6 justify-between'
         }`}
       >
         {!inRoom ? (
-          <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-10 items-center">
-            <div className="lg:col-span-6 space-y-3 sm:space-y-5 text-center lg:text-left">
-              <div className="space-y-2 sm:space-y-3">
-                <h1 className="text-[clamp(1.85rem,5vw,3.35rem)] font-bold tracking-[-0.035em] leading-[1.06] text-slate-900 dark:text-white [text-wrap:balance]">
-                  Drop files straight into nearby screens.
-                </h1>
-                <p className="text-sm sm:text-[15px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-md mx-auto lg:mx-0">
-                  Private 6-digit rooms powered by end-to-end encrypted WebRTC. Direct device-to-device speed with zero server storage.
-                </p>
-              </div>
+          <>
+            <div className="flex-1 flex flex-col items-center justify-center w-full max-w-[360px] mx-auto gap-6">
+              {/* Editable Device Name Pill */}
+              <button
+                type="button"
+                data-testid="home-device-pill"
+                onClick={() => setRenameModalOpen(true)}
+                aria-label={`Device name: ${session.displayName}. Tap to rename`}
+                className="liquid-glass liquid-press inline-flex items-center gap-2.5 min-h-[44px] px-4 rounded-full text-xs font-medium text-[#000000] dark:text-[#FFFFFF] cursor-pointer max-w-full"
+              >
+                <DeviceIcon kind={session.deviceKind} className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-[200px]">{session.displayName}</span>
+                <Pencil className="w-3.5 h-3.5 text-[#666666] dark:text-[#8A8A8A] shrink-0" />
+              </button>
 
-              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={handleCreateRoom}
-                  className="liquid-press inline-flex items-center justify-center gap-2 min-h-[46px] sm:min-h-[48px] px-6 rounded-full text-sm font-semibold bg-blue-600 hover:bg-blue-500 dark:bg-sky-400 dark:hover:bg-sky-300 text-white dark:text-slate-950 shadow-xl shadow-blue-600/25 dark:shadow-sky-400/20 whitespace-nowrap cursor-pointer"
+              {shelfItems.length > 0 && (
+                <div
+                  data-testid="shared-ready-banner"
+                  className="liquid-glass w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl"
                 >
-                  <Plus className="w-4 h-4" strokeWidth={2.5} />
-                  <span>Create Room</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleDemo}
-                  className="liquid-glass liquid-press inline-flex items-center justify-center gap-2 min-h-[46px] sm:min-h-[48px] px-5 rounded-full text-sm font-semibold text-slate-900 dark:text-white whitespace-nowrap cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4 text-blue-600 dark:text-sky-300" />
-                  <span>Preview Demo</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6 w-full max-w-md mx-auto lg:max-w-none">
-              <div className="liquid-glass rounded-[30px] p-4 sm:p-7">
-                <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white tracking-tight">
-                  Join a room
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5 sm:mt-1">
-                  Enter the 6-digit code from another screen or scan its QR code.
-                </p>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleJoinRoom(joinInput);
-                  }}
-                  className="mt-3.5 sm:mt-5 space-y-2.5 sm:space-y-3"
-                >
-                  <label htmlFor="join-room-input" className="sr-only">
-                    6-digit room code
-                  </label>
-                  <input
-                    id="join-room-input"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    placeholder="000 000"
-                    value={formatRoomCode(joinInput)}
-                    onChange={(e) => setJoinInput(normalizeRoomCode(e.target.value))}
-                    className="liquid-input w-full min-h-[50px] sm:min-h-[56px] px-4 rounded-2xl text-center font-mono text-2xl font-semibold tracking-[0.22em] text-slate-900 dark:text-white placeholder:text-slate-400/75 dark:placeholder:text-slate-500/80 focus:outline-none focus:ring-2 focus:ring-sky-400 tabular-nums"
-                  />
-
-                  <div className="flex gap-2">
-                    <button
-                      type="submit"
-                      disabled={joinInput.length !== 6}
-                      className="liquid-press flex-1 min-h-[46px] sm:min-h-[48px] inline-flex items-center justify-center gap-2 rounded-full text-sm font-semibold bg-slate-900 dark:bg-white text-white dark:text-slate-950 disabled:opacity-35 cursor-pointer"
-                    >
-                      <span>Join Room</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setScannerModalOpen(true)}
-                      aria-label="Scan QR code with camera"
-                      className="liquid-orb liquid-press w-[46px] h-[46px] sm:w-[48px] sm:h-[48px] flex items-center justify-center text-slate-800 dark:text-white shrink-0 cursor-pointer"
-                    >
-                      <Camera className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <div className="mt-3 pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.09] flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Link2 className="w-4 h-4 text-blue-600 dark:text-sky-300 shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-white leading-tight">
-                          Keep Paired
-                        </p>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                          Auto-reconnect on future visits
-                        </p>
-                      </div>
+                  {shelfItems[0].previewUrl ? (
+                    <img
+                      src={shelfItems[0].previewUrl}
+                      alt={shelfItems[0].name}
+                      className="w-10 h-10 rounded-xl object-cover shrink-0 border border-black/10 dark:border-white/15"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-black/[0.06] dark:bg-white/[0.10] shrink-0 text-[#000000] dark:text-[#FFFFFF]">
+                      {shelfItems[0].itemKind === 'note' ? (
+                        <FileText className="w-4 h-4" />
+                      ) : (
+                        <FileIcon className="w-4 h-4" />
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={keepPaired}
-                      aria-label="Keep Paired"
-                      onClick={() => setKeepPaired((prev) => !prev)}
-                      className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
-                        keepPaired ? 'bg-blue-600 dark:bg-sky-400' : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                          keepPaired ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] truncate">
+                      {shelfItems.length === 1
+                        ? shelfItems[0].name
+                        : `${shelfItems.length} shared items ready`}
+                    </p>
+                    <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] truncate">
+                      Create or join a room to send
+                    </p>
                   </div>
-                </form>
-
-                <div className="mt-3 pt-2.5 border-t border-slate-900/[0.08] dark:border-white/[0.09] flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    <span>DTLS 1.3 · 4-Lane P2P</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="whitespace-nowrap">Up to 8 devices</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="whitespace-nowrap">Direct WebRTC</span>
+                  <button
+                    type="button"
+                    aria-label="Clear shared items"
+                    onClick={() => {
+                      pendingShareShelfOpenRef.current = false;
+                      setShelfItems((prev) => {
+                        for (const item of prev) {
+                          if (item.previewUrl?.startsWith('blob:')) {
+                            URL.revokeObjectURL(item.previewUrl);
+                          }
+                        }
+                        return [];
+                      });
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] cursor-pointer shrink-0 text-sm leading-none"
+                  >
+                    ×
+                  </button>
                 </div>
-              </div>
+              )}
+
+              {/* Primary Create Room CTA */}
+              <button
+                type="button"
+                data-testid="home-create-room"
+                disabled={isJoiningRoom}
+                onClick={handleCreateRoom}
+                className="liquid-press w-full min-h-[50px] inline-flex items-center justify-center gap-2 px-6 rounded-full text-sm font-semibold bg-[#000000] hover:bg-[#1A1A1A] dark:bg-[#FFFFFF] dark:hover:bg-[#E5E5E5] text-[#FFFFFF] dark:text-[#000000] whitespace-nowrap disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.4} />
+                <span>Create Room</span>
+              </button>
+
+              {/* Minimal 6-digit Join Room Form + QR Orb */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleJoinRoom(joinInput);
+                }}
+                className="w-full space-y-2.5"
+              >
+                <label htmlFor="join-room-input" className="sr-only">
+                  6-digit room code
+                </label>
+                <input
+                  id="join-room-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="000 000"
+                  value={formatRoomCode(joinInput)}
+                  onChange={(e) => {
+                    setJoinInput(normalizeRoomCode(e.target.value));
+                    if (joinError) setJoinError(null);
+                  }}
+                  aria-invalid={Boolean(joinError)}
+                  className="liquid-input w-full min-h-[54px] px-4 rounded-2xl text-center font-mono text-2xl font-semibold tracking-[0.22em] text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#666666]/55 dark:placeholder:text-[#8A8A8A]/55 focus:outline-none focus:ring-2 focus:ring-black/25 dark:focus:ring-white/30 tabular-nums"
+                />
+
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    data-testid="home-join-room-btn"
+                    disabled={joinInput.length !== 6 || isJoiningRoom}
+                    className="liquid-glass liquid-press flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 rounded-full text-sm font-semibold text-[#000000] dark:text-[#FFFFFF] disabled:opacity-35 cursor-pointer"
+                  >
+                    <span>{isJoiningRoom ? 'Checking…' : 'Join Room'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScannerModalOpen(true)}
+                    aria-label="Scan QR code with camera"
+                    className="liquid-orb liquid-press w-[46px] h-[46px] flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shrink-0 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {joinError && (
+                  <p
+                    role="alert"
+                    data-testid="join-room-error"
+                    className="liquid-glass rounded-2xl px-3.5 py-2.5 text-center text-xs font-medium text-[#000000] dark:text-[#FFFFFF] leading-snug"
+                  >
+                    {joinError}
+                  </p>
+                )}
+              </form>
             </div>
-          </div>
+
+            <p className="text-center text-[11px] font-medium tracking-[0.14em] uppercase text-[#666666]/80 dark:text-[#8A8A8A]/80 select-none pt-3">
+              Made by Ayush
+            </p>
+          </>
         ) : (
           <OrbitalStage
             peers={visiblePeers}
             hoveredTargetId={dragState?.hoveredTargetId ?? null}
             draggingItemId={dragState?.active ? dragState.item.id : null}
             transfers={transfers}
-            isDemoMode={isDemoMode}
             isWifiDiscovery={isWifiSession}
             roomCode={session.roomCode}
             shelfOpen={shelfOpen || chatOpen || studioOpen}
@@ -2792,10 +3025,14 @@ export default function App() {
           onAddFiles={(files) => void handleAddFilesToShelf(files)}
           onAddNote={handleAddNote}
           onRemoveItem={handleRemoveShelfItem}
+          onRemoveItems={handleRemoveShelfItems}
+          onClearAll={handleClearShelf}
           onStartCardDrag={handleStartCardDrag}
           onSelectForSend={setSelectedForSendId}
           onSendItemToTarget={sendItemToTarget}
+          onSendBatchToTarget={handleSendBatchToTarget}
           onPreviewItem={handlePreviewShelfItem}
+          onCopiedNote={() => showToast('Copied to clipboard')}
         />
       )}
 
@@ -2820,9 +3057,9 @@ export default function App() {
           open={studioOpen}
           selfPeerId={session.peerId}
           peerCount={visiblePeers.length}
-          isDemoMode={isDemoMode}
           localScreenStream={localScreenStream}
           localCameraStream={localCameraStream}
+          screenCastSupported={screenCastSupported}
           cameraFacing={cameraFacing}
           localWalkieActive={localWalkieActive}
           remoteStreams={visibleRemoteStreams}
@@ -2843,45 +3080,78 @@ export default function App() {
         />
       )}
 
-      {dragState && dragState.active && (
+      {dragState && dragState.active && (() => {
+        const lockedEl = dragState.hoveredTargetId
+          ? bubbleRefs.current.get(dragState.hoveredTargetId)
+          : null;
+        const lockedRect = lockedEl?.getBoundingClientRect() ?? null;
+        const drawX = lockedRect
+          ? dragState.currentX * 0.25 + (lockedRect.left + lockedRect.width / 2) * 0.75
+          : dragState.currentX;
+        const drawY = lockedRect
+          ? dragState.currentY * 0.25 + (lockedRect.top + lockedRect.height / 2) * 0.75
+          : dragState.currentY;
+        return (
         <div
-          className="pointer-events-none fixed top-0 left-0 z-[60] w-[140px] rounded-3xl liquid-glass-strong overflow-hidden will-change-transform"
+          className="pointer-events-none fixed top-0 left-0 z-[60] w-[156px] rounded-[24px] overflow-hidden will-change-transform shadow-[0_24px_56px_-14px_rgba(0,0,0,0.68)] ring-1 ring-black/15 dark:ring-white/25 bg-[#F5F5F5] dark:bg-[#0E0E0E]"
           style={{
-            transform: `translate3d(${dragState.currentX - 70}px, ${
-              dragState.currentY - 56
-            }px, 0) rotate(${dragState.tilt}deg) scale(${
-              dragState.hoveredTargetId ? 0.84 : 1.06
+            transform: `translate3d(${drawX - 78}px, ${
+              drawY - 96
+            }px, 0) rotate(${dragState.hoveredTargetId ? 0 : dragState.tilt}deg) scale(${
+              dragState.hoveredTargetId ? 0.66 : 1.04
             })`,
-            transition: 'scale 140ms cubic-bezier(0.22, 1.35, 0.36, 1)',
+            opacity: dragState.hoveredTargetId ? 0.92 : 1,
+            transition: dragState.hoveredTargetId
+              ? 'transform 160ms cubic-bezier(0.22, 1.35, 0.36, 1), opacity 120ms ease'
+              : 'none',
           }}
         >
-          {dragState.item.previewUrl ? (
-            <div className="aspect-square w-full overflow-hidden">
+          <div className="relative aspect-[4/5] w-full overflow-hidden">
+            {dragState.item.previewUrl ? (
               <img
                 src={dragState.item.previewUrl}
                 alt={dragState.item.name}
                 className="w-full h-full object-cover"
               />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#F7F7F7] via-[#ECECEC] to-[#DFDFDF] dark:from-[#1B1B1B] dark:via-[#111111] dark:to-[#070707] text-[#000000] dark:text-[#FFFFFF]">
+                <div className="w-12 h-12 rounded-2xl bg-black/[0.06] dark:bg-white/[0.09] border border-black/[0.10] dark:border-white/[0.16] flex items-center justify-center">
+                  {dragState.item.itemKind === 'note' ? (
+                    <FileText className="w-6 h-6" strokeWidth={1.6} />
+                  ) : (
+                    <FileIcon className="w-6 h-6" strokeWidth={1.6} />
+                  )}
+                </div>
+                <span className="mt-2.5 text-[10px] font-semibold tracking-[0.16em] text-[#555555] dark:text-[#A0A0A0]">
+                  {getFileFormatBadge(dragState.item.name, dragState.item.itemKind)}
+                </span>
+              </div>
+            )}
+            <div className="pointer-events-none absolute inset-0 rounded-[24px] ring-1 ring-inset ring-black/10 dark:ring-white/25" />
+            <div
+              className={`absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 ${
+                dragState.item.previewUrl
+                  ? 'bg-gradient-to-t from-black/88 via-black/48 to-transparent text-white'
+                  : 'bg-gradient-to-t from-black/[0.08] dark:from-black/70 via-transparent to-transparent text-[#000000] dark:text-[#FFFFFF]'
+              }`}
+            >
+              <p className="text-[11px] font-semibold leading-tight truncate">
+                {dragState.item.name}
+              </p>
+              <p
+                className={`text-[10px] tabular-nums mt-0.5 ${
+                  dragState.item.previewUrl
+                    ? 'text-white/70'
+                    : 'text-[#666666] dark:text-[#9A9A9A]'
+                }`}
+              >
+                {dragState.item.itemKind === 'note' ? 'Quick note' : formatBytes(dragState.item.size)}
+              </p>
             </div>
-          ) : (
-            <div className="px-3.5 pt-3.5 pb-1 flex items-center gap-2 text-blue-600 dark:text-sky-300">
-              {dragState.item.itemKind === 'note' ? (
-                <FileText className="w-4 h-4" />
-              ) : (
-                <FileIcon className="w-4 h-4" />
-              )}
-              <span className="text-[11px] font-medium tabular-nums text-slate-600 dark:text-slate-300">
-                {dragState.item.itemKind === 'note' ? 'Note' : formatBytes(dragState.item.size)}
-              </span>
-            </div>
-          )}
-          <div className="px-3 py-2">
-            <p className="text-[11px] font-semibold text-slate-900 dark:text-white truncate">
-              {dragState.item.name}
-            </p>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <LiquidBottomDock
         inRoom={inRoom}
@@ -2940,7 +3210,6 @@ export default function App() {
         onQuickSendFile={handleQuickSendFromDock}
         onCreateRoom={handleCreateRoom}
         onOpenScanner={() => setScannerModalOpen(true)}
-        onToggleDemo={handleToggleDemo}
         onAcceptOnce={handleAcceptOnce}
         onAlwaysAccept={handleAlwaysAccept}
         onDeclineOffer={handleDeclineOffer}
@@ -2949,16 +3218,14 @@ export default function App() {
       />
 
       <DeviceNameModal
-        open={needsDeviceOnboarding || renameModalOpen}
+        open={renameModalOpen}
         detectedName={session.displayName}
         deviceKind={session.deviceKind}
         onConfirm={(name) => {
           handleRenameDevice(name);
           setRenameModalOpen(false);
         }}
-        onClose={
-          needsDeviceOnboarding ? undefined : () => setRenameModalOpen(false)
-        }
+        onClose={() => setRenameModalOpen(false)}
       />
 
       <HistoryDrawer
@@ -3031,7 +3298,6 @@ export default function App() {
         activeSpaceId={activeSpaceId}
         isDark={isDark}
         inRoom={inRoom}
-        isDemoMode={isDemoMode}
         trustedPeers={trustedPeers}
         onClose={() => setSettingsOpen(false)}
         onChangeDisplayName={handleRenameDevice}
@@ -3043,8 +3309,34 @@ export default function App() {
         onForgetSpace={(spaceId) => void handleForgetSpace(spaceId)}
         onRevokeTrustedPeer={handleRevokeTrustedPeer}
         onToggleTheme={() => setIsDark((prev) => !prev)}
-        onLeaveRoom={handleLeaveRoom}
+        onLeaveRoom={handleRequestLeaveRoom}
       />
+
+      <IncomingOfferModal
+        offers={incomingOffers}
+        onAcceptOnce={handleAcceptOnce}
+        onAlwaysAllow={handleAlwaysAccept}
+        onDecline={handleDeclineOffer}
+      />
+
+      <ConfirmModal
+        open={leaveConfirmOpen}
+        title="Leave this space?"
+        message={buildLeaveSpaceMessage(
+          visiblePeers.filter((p) => !p.isOfflineSaved).length,
+          shelfItems.length
+        )}
+        confirmLabel="Leave Space"
+        cancelLabel="Stay"
+        testId="leave-space-confirm-modal"
+        onCancel={() => setLeaveConfirmOpen(false)}
+        onConfirm={() => handleLeaveRoom()}
+      />
+
+      <EdgePortalSenderSlit slit={senderEdgeSlit} styleMode="edge-slit" />
+      <EdgePortalOverlay portal={incomingEdgePortal} styleMode="edge-slit" />
+
+      {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
     </div>
   );
 }

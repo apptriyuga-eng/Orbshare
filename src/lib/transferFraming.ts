@@ -1,19 +1,16 @@
 export const BINARY_HEADER_BYTES = 8;
-export const DEFAULT_CHUNK_PAYLOAD_BYTES = 65536 - BINARY_HEADER_BYTES;
-export const READ_AHEAD_BLOCK_BYTES = 4 * 1024 * 1024;
-export const LANE_COUNT = 4;
-export const LANE_BUFFER_LOW_THRESHOLD = 2 * 1024 * 1024;
-export const LANE_BUFFER_HIGH_WATERMARK = 4 * 1024 * 1024;
-export const SINGLE_LANE_HIGH_WATERMARK = 6 * 1024 * 1024;
-export const WATCHDOG_TIMEOUT_MS = 4000;
+export const MAX_WIRE_PACKET_BYTES = 16384; // Strict <=16,384 byte total packet for universal Android/iOS/Desktop compatibility
+export const DEFAULT_CHUNK_PAYLOAD_BYTES = MAX_WIRE_PACKET_BYTES - BINARY_HEADER_BYTES; // 16,376 bytes payload
+export const READ_AHEAD_BLOCK_BYTES = 4 * 1024 * 1024; // 4 MB RAM read blocks for fast disk I/O
+export const LANE_COUNT = 1;
+export const DATA_CHANNEL_LABEL = 'triyuga-transfer';
+export const DATA_CHANNEL_LOW_THRESHOLD = 128 * 1024; // 128 KB low watermark
+export const DATA_CHANNEL_HIGH_WATERMARK = 512 * 1024; // 512 KB strict backpressure ceiling
+export const BACKPRESSURE_POLL_MS = 100; // 100 ms fallback drain check
+export const WATCHDOG_TIMEOUT_MS = 15000; // 15s stall timeout
 export const UI_PROGRESS_THROTTLE_MS = 150;
 
-export const LANE_LABELS: readonly string[] = [
-  'lane-0',
-  'lane-1',
-  'lane-2',
-  'lane-3',
-];
+export const LANE_LABELS: readonly string[] = [DATA_CHANNEL_LABEL];
 
 export interface UnpackedChunkPacket {
   transferIdHash: number;
@@ -35,8 +32,8 @@ export function computePacketPayloadBytes(sctpMaxMessageSize?: number | null): n
     typeof sctpMaxMessageSize === 'number' &&
     Number.isFinite(sctpMaxMessageSize) &&
     sctpMaxMessageSize > BINARY_HEADER_BYTES + 1024
-      ? Math.min(65536, Math.floor(sctpMaxMessageSize))
-      : 65536;
+      ? Math.min(MAX_WIRE_PACKET_BYTES, Math.floor(sctpMaxMessageSize))
+      : MAX_WIRE_PACKET_BYTES;
   return Math.max(1024, maxWireBytes - BINARY_HEADER_BYTES);
 }
 

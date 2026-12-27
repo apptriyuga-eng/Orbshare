@@ -19,9 +19,10 @@ import {
   formatExtensionBadge,
   formatMediaDuration,
 } from '../lib/mediaPreview';
-import { triggerBlobDownload } from '../lib/thumbnails';
+import { safeCopyToClipboard, triggerBlobDownload } from '../lib/thumbnails';
 import { formatBytes, sanitizeFileName } from '../shared/protocol';
 import type { PreviewTarget } from '../types/app';
+import { ModalPortal } from './ModalPortal';
 
 interface MediaPreviewModalProps {
   target: PreviewTarget | null;
@@ -121,16 +122,6 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
     };
   }, [target, kind]);
 
-  // Escape key closes modal
-  useEffect(() => {
-    if (!target) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [target, onClose]);
-
   if (!target) return null;
 
   const mediaUrl = objectUrl ?? target.url ?? null;
@@ -150,12 +141,10 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
 
   const handleCopyText = async () => {
     if (textContent === null) return;
-    try {
-      await navigator.clipboard.writeText(textContent);
+    const ok = await safeCopyToClipboard(textContent);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -170,32 +159,28 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
   };
 
   return (
-    <div
-      data-testid="media-preview-backdrop"
-      onClick={onClose}
-      className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-6 bg-black/72 backdrop-blur-xl animate-pill-morph"
+    <ModalPortal
+      open={Boolean(target)}
+      onClose={onClose}
+      ariaLabel={`Preview ${target.name}`}
+      zIndexClass="z-[83]"
+      align="center"
+      testId="media-preview-modal"
+      backdropClassName="bg-black/75 backdrop-blur-xl p-3 sm:p-6"
+      contentClassName="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-[30px] overflow-hidden border border-white/[0.16] bg-[#0A0A0A]/95 shadow-2xl"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Preview ${target.name}`}
-        data-testid="media-preview-modal"
-        data-preview-kind={kind}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-[30px] overflow-hidden border border-white/18 bg-[rgba(12,17,30,0.92)] shadow-[0_30px_90px_-15px_rgba(0,0,0,0.88),inset_0_1px_1px_rgba(255,255,255,0.28)]"
-      >
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3 border-b border-white/[0.10] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-sky-400/20 text-sky-300 border border-sky-400/25 shrink-0">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-white/[0.10] text-[#FFFFFF] border border-white/[0.16] shrink-0">
                 {badge}
               </span>
-              <h2 className="text-sm sm:text-[15px] font-semibold text-white truncate">
+              <h2 className="text-sm sm:text-[15px] font-semibold text-[#FFFFFF] truncate">
                 {target.name}
               </h2>
             </div>
-            <p className="text-[11px] text-slate-400 tabular-nums mt-0.5 truncate">
+            <p className="text-[11px] text-[#8A8A8A] tabular-nums mt-0.5 truncate">
               {target.itemKind === 'note' ? 'Text / Link note' : formatBytes(target.size)}
               {target.peerName ? ` · ${target.peerName}` : ''}
             </p>
@@ -207,9 +192,9 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                 type="button"
                 onClick={() => void handleCopyText()}
                 aria-label="Copy text"
-                className="liquid-press h-9 px-3 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/16 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="liquid-press min-h-[44px] min-w-[44px] px-3.5 rounded-full text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] text-[#FFFFFF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
               </button>
             )}
@@ -218,7 +203,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                 type="button"
                 onClick={handleDownload}
                 aria-label={`Download ${target.name}`}
-                className="liquid-press h-9 px-3 rounded-full text-xs font-semibold bg-sky-400 hover:bg-sky-300 text-slate-950 inline-flex items-center gap-1.5 cursor-pointer"
+                className="liquid-press min-h-[44px] min-w-[44px] px-3.5 rounded-full text-xs font-semibold bg-[#FFFFFF] hover:bg-neutral-200 text-[#000000] inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Download</span>
@@ -228,7 +213,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
               type="button"
               onClick={onClose}
               aria-label="Close preview"
-              className="liquid-press h-9 w-9 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/18 text-slate-200 cursor-pointer"
+              className="liquid-press h-11 w-11 rounded-full flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.14] text-[#FFFFFF] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -245,7 +230,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
               className="w-full max-h-[68dvh] rounded-2xl bg-black shadow-2xl outline-none"
             />
           ) : kind === 'audio' && mediaUrl ? (
-            <div className="w-full max-w-md rounded-3xl border border-white/14 bg-white/[0.05] backdrop-blur-xl p-6 flex flex-col items-center gap-5">
+            <div className="w-full max-w-md rounded-3xl border border-white/[0.14] bg-white/[0.05] backdrop-blur-xl p-6 flex flex-col items-center gap-5">
               <audio
                 ref={audioRef}
                 src={mediaUrl}
@@ -257,7 +242,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                 onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
               />
 
-              <div className="relative w-20 h-20 rounded-full liquid-orb flex items-center justify-center text-sky-300">
+              <div className="relative w-20 h-20 rounded-full liquid-orb flex items-center justify-center text-[#FFFFFF]">
                 <Music className="w-8 h-8" strokeWidth={1.75} />
               </div>
 
@@ -266,7 +251,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                 {Array.from({ length: AUDIO_BAR_COUNT }).map((_, i) => (
                   <span
                     key={i}
-                    className={`w-1.5 rounded-full bg-gradient-to-t from-sky-400 to-cyan-200 transition-all ${
+                    className={`w-1.5 rounded-full bg-[#FFFFFF] transition-all ${
                       isPlaying ? 'animate-audio-bar' : 'opacity-35'
                     }`}
                     style={{
@@ -292,9 +277,9 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                     setCurrentTime(next);
                     if (audioRef.current) audioRef.current.currentTime = next;
                   }}
-                  className="w-full accent-sky-400 cursor-pointer"
+                  className="w-full accent-[#FFFFFF] cursor-pointer"
                 />
-                <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
+                <div className="flex items-center justify-between text-[11px] font-mono text-[#8A8A8A] tabular-nums">
                   <span>{formatMediaDuration(currentTime)}</span>
                   <span>{formatMediaDuration(duration)}</span>
                 </div>
@@ -304,7 +289,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                 type="button"
                 onClick={toggleAudioPlay}
                 aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-                className="liquid-press w-14 h-14 rounded-full bg-sky-400 hover:bg-sky-300 text-slate-950 flex items-center justify-center shadow-[0_0_28px_rgba(56,189,248,0.45)] cursor-pointer"
+                className="liquid-press w-14 h-14 rounded-full bg-[#FFFFFF] hover:bg-neutral-200 text-[#000000] flex items-center justify-center shadow-lg cursor-pointer"
               >
                 {isPlaying ? (
                   <Pause className="w-6 h-6" fill="currentColor" />
@@ -315,7 +300,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
             </div>
           ) : kind === 'image' && mediaUrl ? (
             <div className="w-full flex flex-col items-center gap-3">
-              <div className="w-full max-h-[64dvh] overflow-auto rounded-2xl flex items-center justify-center bg-black/35 p-2">
+              <div className="w-full max-h-[64dvh] overflow-auto rounded-2xl flex items-center justify-center bg-black/50 p-2">
                 <img
                   src={mediaUrl}
                   alt={target.name}
@@ -329,23 +314,23 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                   className="max-h-[60dvh] w-auto object-contain rounded-xl select-none cursor-zoom-in"
                 />
               </div>
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/8 border border-white/12">
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/[0.08] border border-white/[0.12]">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.5).toFixed(1))))}
                   aria-label="Zoom out"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-white/12 cursor-pointer"
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-[#FFFFFF] hover:bg-white/[0.12] cursor-pointer"
                 >
                   <ZoomOut className="w-4 h-4" />
                 </button>
-                <span className="text-xs font-mono text-white tabular-nums min-w-[44px] text-center">
+                <span className="text-xs font-mono text-[#FFFFFF] tabular-nums min-w-[44px] text-center">
                   {Math.round(zoom * 100)}%
                 </span>
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
                   aria-label="Zoom in"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-white/12 cursor-pointer"
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-[#FFFFFF] hover:bg-white/[0.12] cursor-pointer"
                 >
                   <ZoomIn className="w-4 h-4" />
                 </button>
@@ -354,7 +339,7 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
                     type="button"
                     onClick={() => setZoom(1)}
                     aria-label="Reset zoom"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-sky-300 hover:bg-white/12 cursor-pointer"
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-[#FFFFFF] hover:bg-white/[0.12] cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
@@ -363,15 +348,15 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
             </div>
           ) : kind === 'pdf' && mediaUrl ? (
             <div className="w-full flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-white/[0.06] border border-white/12">
-                <span className="text-xs text-slate-300">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-white/[0.06] border border-white/[0.12]">
+                <span className="text-xs text-[#8A8A8A]">
                   Mobile browsers may open PDFs best in a dedicated tab.
                 </span>
                 <a
                   href={mediaUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="liquid-press h-8 px-3.5 rounded-full text-xs font-semibold bg-sky-400 hover:bg-sky-300 text-slate-950 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="liquid-press min-h-[44px] px-4 rounded-full text-xs font-semibold bg-[#FFFFFF] hover:bg-neutral-200 text-[#000000] inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Open PDF in New Tab</span>
@@ -384,52 +369,51 @@ export function MediaPreviewModal({ target, onClose }: MediaPreviewModalProps) {
               />
             </div>
           ) : kind === 'text' ? (
-            <div className="w-full max-h-[66dvh] rounded-2xl border border-white/12 bg-black/45 overflow-auto p-4 sm:p-5">
+            <div className="w-full max-h-[66dvh] rounded-2xl border border-white/[0.12] bg-black/55 overflow-auto p-4 sm:p-5">
               {textLoading ? (
-                <p className="text-xs text-slate-400 text-center py-8">Loading preview…</p>
+                <p className="text-xs text-[#8A8A8A] text-center py-8">Loading preview…</p>
               ) : textContent !== null ? (
-                <pre className="text-xs sm:text-[13px] font-mono text-slate-100 leading-relaxed whitespace-pre-wrap break-words select-text">
+                <pre className="text-xs sm:text-[13px] font-mono text-[#FFFFFF] leading-relaxed whitespace-pre-wrap break-words select-text">
                   {textContent}
                 </pre>
               ) : (
                 <div className="py-10 text-center space-y-2">
-                  <FileText className="w-8 h-8 text-sky-300 mx-auto opacity-80" />
-                  <p className="text-sm text-slate-300">
-                    Raw file bytes aren&apos;t stored on this device.
+                  <FileText className="w-8 h-8 text-[#FFFFFF] mx-auto opacity-80" />
+                  <p className="text-sm text-[#8A8A8A]">
+                    This file isn&apos;t saved on this device.
                   </p>
                 </div>
               )}
             </div>
           ) : (
-            <div className="w-full max-w-sm rounded-3xl border border-white/14 bg-white/[0.05] p-8 flex flex-col items-center text-center gap-4">
-              <div className="w-20 h-20 rounded-3xl bg-sky-400/15 border border-sky-400/25 flex flex-col items-center justify-center text-sky-300 gap-1">
+            <div className="w-full max-w-sm rounded-3xl border border-white/[0.14] bg-white/[0.05] p-8 flex flex-col items-center text-center gap-4">
+              <div className="w-20 h-20 rounded-3xl bg-white/[0.08] border border-white/[0.16] flex flex-col items-center justify-center text-[#FFFFFF] gap-1">
                 <FileIcon className="w-7 h-7" strokeWidth={1.75} />
                 <span className="text-[10px] font-bold tracking-wider">{badge}</span>
               </div>
               <div>
-                <p className="text-base font-semibold text-white break-all">{target.name}</p>
-                <p className="text-xs text-slate-400 mt-1 tabular-nums">
-                  {formatBytes(target.size)} · {target.mimeType || 'Binary file'}
+                <p className="text-base font-semibold text-[#FFFFFF] break-all">{target.name}</p>
+                <p className="text-xs text-[#8A8A8A] mt-1 tabular-nums">
+                  {formatBytes(target.size)} · {target.mimeType || 'Other file'}
                 </p>
               </div>
               {canDownload ? (
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="liquid-press min-h-[44px] px-6 rounded-full text-sm font-semibold bg-sky-400 hover:bg-sky-300 text-slate-950 inline-flex items-center gap-2 cursor-pointer"
+                  className="liquid-press min-h-[44px] px-6 rounded-full text-sm font-semibold bg-[#FFFFFF] hover:bg-neutral-200 text-[#000000] inline-flex items-center gap-2 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   <span>Download File</span>
                 </button>
               ) : (
-                <p className="text-xs text-slate-400">
-                  Sent history stores metadata only. Preview is available on the receiving device.
+                <p className="text-xs text-[#8A8A8A]">
+                  Sent items show file info only. Preview is saved on the receiving device.
                 </p>
               )}
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalPortal>
   );
 }

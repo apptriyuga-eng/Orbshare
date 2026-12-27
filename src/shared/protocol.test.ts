@@ -71,9 +71,10 @@ test('bubble drop hit testing and tilt physics', () => {
 });
 
 test('optimal SCTP chunk size, speed, and ETA helpers', () => {
-  assert.equal(computeOptimalChunkSize(262144), 65536 - 8);
+  assert.equal(computeOptimalChunkSize(262144), 16384 - 8);
   assert.equal(computeOptimalChunkSize(16384), 16384 - 8);
-  assert.equal(computeOptimalChunkSize(undefined), 65536 - 8);
+  assert.equal(computeOptimalChunkSize(8192), 8192 - 8);
+  assert.equal(computeOptimalChunkSize(undefined), 16384 - 8);
   assert.equal(formatSpeed(0), '0 MB/s');
   assert.equal(formatSpeed(10 * 1024 * 1024), '10.0 MB/s');
   assert.equal(formatSpeed(250 * 1024), '0.24 MB/s');

@@ -1,5 +1,6 @@
 import { BellRing, VolumeX } from 'lucide-react';
 import type { IncomingRingAlert } from '../types/app';
+import { ModalPortal } from './ModalPortal';
 
 interface RingAlertOverlayProps {
   alert: IncomingRingAlert | null;
@@ -7,46 +8,53 @@ interface RingAlertOverlayProps {
 }
 
 export function RingAlertOverlay({ alert, onStop }: RingAlertOverlayProps) {
-  if (!alert) return null;
-
   return (
-    <div
+    <ModalPortal
+      open={Boolean(alert)}
+      onClose={onStop}
+      ariaLabel={alert ? `Ringing from ${alert.senderName}` : 'Ringing alert'}
       role="alertdialog"
-      aria-modal="true"
-      aria-label={`Ringing from ${alert.senderName}`}
-      data-testid="incoming-ring-overlay"
-      className="fixed inset-0 z-[75] flex items-center justify-center p-6 bg-black/68 backdrop-blur-xl animate-pill-morph"
+      zIndexClass="z-[86]"
+      align="center"
+      closeOnBackdropClick={false}
+      testId="incoming-ring-overlay"
+      backdropClassName="bg-black/70 backdrop-blur-xl p-6"
+      contentClassName="liquid-glass-strong rounded-[34px] p-7 w-full max-w-xs flex flex-col items-center text-center gap-5 shadow-2xl"
     >
-      <div className="liquid-glass-strong rounded-[34px] p-7 w-full max-w-xs flex flex-col items-center text-center gap-5 shadow-[0_30px_80px_rgba(14,165,233,0.3)]">
-        <div className="relative flex items-center justify-center w-24 h-24">
-          <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-sky-400/75 animate-ring-pulse" />
-          <span
-            className="pointer-events-none absolute inset-0 rounded-full border-2 border-cyan-300/60 animate-ring-pulse"
-            style={{ animationDelay: '0.45s' }}
-          />
-          <div className="relative z-10 w-20 h-20 rounded-full bg-gradient-to-br from-sky-400 to-cyan-300 text-slate-950 flex items-center justify-center shadow-[0_0_32px_rgba(56,189,248,0.6)]">
-            <BellRing className="w-9 h-9" strokeWidth={2} />
+      {alert && (
+        <>
+          <div className="relative flex items-center justify-center w-24 h-24">
+            <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-black/45 dark:border-white/65 animate-ring-pulse" />
+            <span
+              className="pointer-events-none absolute inset-0 rounded-full border-2 border-black/25 dark:border-white/40 animate-ring-pulse"
+              style={{ animationDelay: '0.45s' }}
+            />
+            <div className="relative z-10 w-20 h-20 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] flex items-center justify-center shadow-xl">
+              <BellRing className="w-9 h-9" strokeWidth={2} />
+            </div>
           </div>
-        </div>
 
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-            Finding this device
-          </h2>
-          <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-            {alert.senderName} is ringing your device
-          </p>
-        </div>
+          <div>
+            <h2 className="text-lg font-bold text-[#000000] dark:text-[#FFFFFF] tracking-tight">
+              Finding this device
+            </h2>
+            <p className="text-xs text-[#666666] dark:text-[#8A8A8A] mt-1">
+              {alert.senderName} is ringing your device
+            </p>
+          </div>
 
-        <button
-          type="button"
-          onClick={onStop}
-          className="liquid-press w-full min-h-[48px] rounded-full text-sm font-semibold bg-rose-500 hover:bg-rose-400 text-white inline-flex items-center justify-center gap-2 shadow-lg shadow-rose-500/30 cursor-pointer"
-        >
-          <VolumeX className="w-4 h-4" />
-          <span>Stop Ringing</span>
-        </button>
-      </div>
-    </div>
+          <button
+            type="button"
+            data-autofocus="true"
+            onClick={onStop}
+            className="liquid-press w-full min-h-[48px] rounded-full text-sm font-semibold bg-[#000000] hover:bg-neutral-800 dark:bg-[#FFFFFF] dark:hover:bg-neutral-200 text-[#FFFFFF] dark:text-[#000000] inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <VolumeX className="w-4 h-4" />
+            <span>Stop Ringing</span>
+          </button>
+        </>
+      )}
+    </ModalPortal>
   );
 }
+

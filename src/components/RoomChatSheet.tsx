@@ -66,20 +66,20 @@ export function RoomChatSheet({
         aria-modal="true"
         aria-label="Room Chat"
         data-testid="room-chat-sheet"
-        className="fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[480px] bottom-[88px] z-[51] h-[min(62vh,520px)] flex flex-col animate-sheet-up rounded-[30px] overflow-hidden border border-slate-900/12 dark:border-white/18 bg-[rgba(255,255,255,0.95)] dark:bg-[rgba(16,20,32,0.94)] backdrop-blur-2xl shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)]"
+        className="fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[480px] bottom-[88px] z-[51] h-[min(62vh,520px)] flex flex-col animate-sheet-up rounded-[30px] overflow-hidden border border-black/[0.10] dark:border-white/[0.16] bg-[#FFFFFF]/95 dark:bg-[#0A0A0A]/95 backdrop-blur-2xl shadow-2xl"
       >
         {/* Header */}
-        <div className="px-4 py-3 border-b border-slate-900/[0.08] dark:border-white/[0.1] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3 border-b border-black/[0.08] dark:border-white/[0.10] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
+            <h2 className="text-sm font-semibold text-[#000000] dark:text-[#FFFFFF] leading-tight flex items-center gap-1.5">
               <span>Room Chat</span>
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#666666] dark:text-[#8A8A8A]">
                 <Lock className="w-2.5 h-2.5" />
-                <span>Ephemeral</span>
+                <span>Temporary</span>
               </span>
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              WebRTC only · Clears when room closes
+            <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] truncate">
+              Direct Transfer · Clears when room closes
             </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -87,8 +87,8 @@ export function RoomChatSheet({
               type="button"
               onClick={onOpenClipboardSender}
               aria-label="Send clipboard or link"
-              title="Send clipboard / link"
-              className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-medium bg-slate-900/8 dark:bg-white/10 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+              title="Send clipboard or link"
+              className="liquid-press min-h-[40px] px-3 rounded-full text-[11px] font-medium bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] inline-flex items-center gap-1 cursor-pointer"
             >
               <ClipboardPaste className="w-3.5 h-3.5" />
               <span>Clip</span>
@@ -97,7 +97,7 @@ export function RoomChatSheet({
               type="button"
               onClick={onClose}
               aria-label="Close room chat"
-              className="liquid-press h-8 w-8 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              className="liquid-press h-10 w-10 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -108,14 +108,11 @@ export function RoomChatSheet({
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-6 py-8">
-              <div className="w-12 h-12 rounded-2xl bg-sky-400/12 text-sky-400 flex items-center justify-center mb-3">
+              <div className="w-12 h-12 rounded-2xl bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center mb-3">
                 <MessageSquare className="w-5 h-5" />
               </div>
-              <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              <p className="text-sm font-medium text-[#000000] dark:text-[#FFFFFF]">
                 No messages yet
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-[240px]">
-                Send links, notes, or quick updates directly to devices in this room.
               </p>
             </div>
           ) : (
@@ -129,10 +126,10 @@ export function RoomChatSheet({
                   className={`flex flex-col ${msg.isSelf ? 'items-end' : 'items-start'}`}
                 >
                   <div className="flex items-center gap-1.5 mb-0.5 px-1">
-                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    <span className="text-[10px] font-medium text-[#666666] dark:text-[#8A8A8A]">
                       {msg.isSelf ? 'You' : msg.senderName}
                     </span>
-                    <span className="text-[9px] text-slate-400 dark:text-slate-500 tabular-nums">
+                    <span className="text-[9px] text-[#666666] dark:text-[#8A8A8A] tabular-nums">
                       {formatClock(msg.sentAt)}
                     </span>
                   </div>
@@ -140,8 +137,8 @@ export function RoomChatSheet({
                   <div
                     className={`max-w-[84%] rounded-2xl px-3 py-2 text-xs sm:text-[13px] leading-relaxed ${
                       msg.isSelf
-                        ? 'bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 rounded-br-sm'
-                        : 'bg-slate-900/8 dark:bg-white/10 text-slate-900 dark:text-white rounded-bl-sm'
+                        ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] rounded-br-sm'
+                        : 'bg-[#F5F5F5] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] rounded-bl-sm'
                     }`}
                   >
                     {msg.text && (
@@ -153,11 +150,7 @@ export function RoomChatSheet({
                               href={tok.value}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className={`underline underline-offset-2 break-all ${
-                                msg.isSelf
-                                  ? 'text-white dark:text-slate-950 font-semibold'
-                                  : 'text-blue-600 dark:text-sky-300 font-medium'
-                              }`}
+                              className="underline underline-offset-2 break-all font-semibold"
                             >
                               {tok.value}
                             </a>
@@ -185,8 +178,8 @@ export function RoomChatSheet({
                         }
                         className={`mt-1.5 w-full text-left rounded-xl p-2 flex items-center gap-2.5 transition-opacity hover:opacity-90 cursor-pointer ${
                           msg.isSelf
-                            ? 'bg-black/15 dark:bg-slate-950/15'
-                            : 'bg-white/60 dark:bg-white/10'
+                            ? 'bg-white/15 dark:bg-black/10'
+                            : 'bg-black/[0.06] dark:bg-white/[0.08]'
                         }`}
                       >
                         <div className="w-10 h-10 rounded-lg overflow-hidden bg-black/15 flex items-center justify-center shrink-0">
@@ -214,8 +207,8 @@ export function RoomChatSheet({
                         data-testid={`chat-voice-clip-${msg.voiceClip.id}`}
                         className={`mt-1 w-[236px] max-w-full rounded-xl p-2 flex flex-col gap-1.5 overflow-hidden ${
                           msg.isSelf
-                            ? 'bg-black/15 dark:bg-slate-950/15'
-                            : 'bg-white/60 dark:bg-white/10'
+                            ? 'bg-white/15 dark:bg-black/10'
+                            : 'bg-black/[0.06] dark:bg-white/[0.08]'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 text-[10px] font-semibold opacity-90 tabular-nums">
@@ -244,7 +237,7 @@ export function RoomChatSheet({
         {/* Composer */}
         <form
           onSubmit={handleSubmit}
-          className="p-3 border-t border-slate-900/[0.08] dark:border-white/[0.1] flex items-center gap-2 shrink-0"
+          className="p-3 border-t border-black/[0.08] dark:border-white/[0.10] flex items-center gap-2 shrink-0"
         >
           <input
             type="text"
@@ -253,13 +246,13 @@ export function RoomChatSheet({
             onChange={(e) => setDraft(e.target.value)}
             placeholder={peerCount === 0 ? 'Waiting for devices to join…' : 'Message room…'}
             maxLength={4000}
-            className="liquid-input flex-1 min-h-[40px] px-3.5 rounded-full text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
+            className="liquid-input flex-1 min-h-[40px] px-3.5 rounded-full text-xs sm:text-sm text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#666666] dark:placeholder:text-[#8A8A8A] focus:outline-none focus:ring-2 focus:ring-black/25 dark:focus:ring-white/30"
           />
           <button
             type="submit"
             disabled={!draft.trim()}
             aria-label="Send message"
-            className="liquid-press w-10 h-10 rounded-full bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 flex items-center justify-center shrink-0 disabled:opacity-40 cursor-pointer"
+            className="liquid-press w-11 h-11 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] flex items-center justify-center shrink-0 disabled:opacity-40 cursor-pointer"
           >
             <Send className="w-4 h-4" />
           </button>

@@ -1,4 +1,4 @@
-export const DEFAULT_APP_TITLE = 'OrbitDrop — Peer-to-Peer File Sharing';
+export const DEFAULT_APP_TITLE = 'TRIYUGA SHARE';
 export const NOTIFICATIONS_ENABLED_KEY = 'orbitdrop_notifications_enabled_v1';
 export const NOTIFICATION_BANNER_DISMISSED_KEY = 'orbitdrop_notif_banner_dismissed_v1';
 
@@ -15,7 +15,7 @@ export function formatUnreadTabTitle(unreadCount: number, senderName: string): s
     return DEFAULT_APP_TITLE;
   }
   const cleanSender = senderName.trim() || 'Device';
-  return `(${Math.round(unreadCount)}) New from ${cleanSender} — OrbitDrop`;
+  return `(${Math.round(unreadCount)}) New from ${cleanSender} — TRIYUGA SHARE`;
 }
 
 export function buildNotificationPayload(event: BackgroundAlertEvent): {
@@ -29,37 +29,37 @@ export function buildNotificationPayload(event: BackgroundAlertEvent): {
       return {
         title: `Incoming file from ${sender}`,
         body: event.sizeLabel ? `${event.fileName} (${event.sizeLabel})` : event.fileName,
-        tag: `orbitdrop-offer-${sender}`,
+        tag: `triyuga-offer-${sender}`,
       };
     case 'received':
       return {
         title: `Received from ${sender}`,
         body: event.sizeLabel ? `${event.fileName} (${event.sizeLabel})` : event.fileName,
-        tag: `orbitdrop-recv-${sender}`,
+        tag: `triyuga-recv-${sender}`,
       };
     case 'clipboard':
       return {
         title: `Clipboard from ${sender}`,
         body: event.text.slice(0, 120),
-        tag: `orbitdrop-clip-${sender}`,
+        tag: `triyuga-clip-${sender}`,
       };
     case 'chat':
       return {
         title: `Message from ${sender}`,
         body: event.text.slice(0, 120) || 'Sent an attachment',
-        tag: `orbitdrop-chat-${sender}`,
+        tag: `triyuga-chat-${sender}`,
       };
     case 'voice-clip':
       return {
         title: `Voice clip from ${sender}`,
         body: 'Tap to listen in Room Chat',
-        tag: `orbitdrop-voice-${sender}`,
+        tag: `triyuga-voice-${sender}`,
       };
     case 'ring':
       return {
         title: `${sender} is ringing this device`,
-        body: 'Tap to open OrbitDrop and stop chime',
-        tag: 'orbitdrop-ring-alert',
+        body: 'Tap to open TRIYUGA SHARE and stop chime',
+        tag: 'triyuga-ring-alert',
       };
   }
 }

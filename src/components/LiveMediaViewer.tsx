@@ -44,6 +44,11 @@ function RemoteVideoCard({
       el.srcObject = remote.stream;
     }
     el.play().catch(() => undefined);
+    return () => {
+      if (el.srcObject === remote.stream) {
+        el.srcObject = null;
+      }
+    };
   }, [remote.stream]);
 
   useEffect(() => {
@@ -71,11 +76,11 @@ function RemoteVideoCard({
     <div
       ref={containerRef}
       data-testid={`remote-stream-card-${remote.id}`}
-      className="relative w-full max-w-md rounded-[26px] overflow-hidden border border-white/20 bg-[rgba(10,14,26,0.92)] backdrop-blur-2xl shadow-[0_24px_64px_-12px_rgba(0,0,0,0.8)] animate-sheet-up"
+      className="relative w-full max-w-md rounded-[26px] overflow-hidden border border-white/[0.16] bg-[#0A0A0A]/95 backdrop-blur-2xl shadow-2xl animate-sheet-up"
     >
-      <div className="absolute top-0 inset-x-0 z-10 px-3 py-2.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent">
+      <div className="absolute top-0 inset-x-0 z-10 px-3 py-2.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-400/20 text-sky-300 shrink-0">
+          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-white/[0.12] text-[#FFFFFF] shrink-0">
             {remote.kind === 'screen' ? (
               <Monitor className="w-3.5 h-3.5" />
             ) : (
@@ -83,11 +88,11 @@ function RemoteVideoCard({
             )}
           </span>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-white truncate leading-tight">
+            <p className="text-xs font-semibold text-[#FFFFFF] truncate leading-tight">
               {remote.peerName}
             </p>
-            <p className="text-[10px] text-slate-300 leading-tight tabular-nums flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+            <p className="text-[10px] text-[#8A8A8A] leading-tight tabular-nums flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FFFFFF] animate-pulse" />
               <span>{remote.kind === 'screen' ? 'Screen Cast' : 'Live Camera'}</span>
               <span className="opacity-50">·</span>
               <span>{latencyBadge}</span>
@@ -102,29 +107,29 @@ function RemoteVideoCard({
             type="button"
             onClick={() => setMuted((prev) => !prev)}
             aria-label={muted ? 'Unmute live stream' : 'Mute live stream'}
-            className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
           <button
             type="button"
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen live stream'}
-            className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
           >
             {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
+              <Minimize2 className="w-4 h-4" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-4 h-4" />
             )}
           </button>
           <button
             type="button"
             onClick={onDismiss}
             aria-label="Close live viewer"
-            className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -157,6 +162,11 @@ function RemoteAudioPlayer({ stream }: { stream: MediaStream }) {
       el.srcObject = stream;
     }
     el.play().catch(() => undefined);
+    return () => {
+      if (el.srcObject === stream) {
+        el.srcObject = null;
+      }
+    };
   }, [stream]);
   return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
 }

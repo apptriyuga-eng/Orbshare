@@ -31,9 +31,9 @@ interface StudioLiveDrawerProps {
   initialTab?: StudioTab;
   selfPeerId: string;
   peerCount: number;
-  isDemoMode: boolean;
   localScreenStream: MediaStream | null;
   localCameraStream: MediaStream | null;
+  screenCastSupported?: boolean;
   cameraFacing: 'user' | 'environment';
   localWalkieActive: boolean;
   remoteStreams: RemoteMediaStream[];
@@ -58,9 +58,9 @@ export function StudioLiveDrawer({
   initialTab = 'stream',
   selfPeerId,
   peerCount,
-  isDemoMode,
   localScreenStream,
   localCameraStream,
+  screenCastSupported = true,
   cameraFacing,
   localWalkieActive,
   remoteStreams,
@@ -101,12 +101,19 @@ export function StudioLiveDrawer({
 
   useEffect(() => {
     const el = localPreviewRef.current;
+    if (!el) return;
     const previewStream = localCameraStream ?? localScreenStream;
-    if (!el || !previewStream) return;
+    if (!previewStream) {
+      el.srcObject = null;
+      return;
+    }
     if (el.srcObject !== previewStream) {
       el.srcObject = previewStream;
     }
     el.play().catch(() => undefined);
+    return () => {
+      el.srcObject = null;
+    };
   }, [localScreenStream, localCameraStream, tab, open]);
 
   useEffect(() => {
@@ -242,13 +249,10 @@ export function StudioLiveDrawer({
     if (!ctx) return;
 
     ctx.scale(scale, scale);
-    const grad = ctx.createLinearGradient(0, 0, width, height);
-    grad.addColorStop(0, '#070b14');
-    grad.addColorStop(1, '#0d1528');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, width, height);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
     for (let x = 20; x < width; x += 24) {
       for (let y = 20; y < height; y += 24) {
         ctx.fillRect(x, y, 1.5, 1.5);
@@ -262,7 +266,7 @@ export function StudioLiveDrawer({
     const dataUrl = out.toDataURL('image/png');
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = `orbitdrop-board-${new Date().toISOString().slice(0, 10)}.png`;
+    link.download = `triyuga-share-board-${new Date().toISOString().slice(0, 10)}.png`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -309,33 +313,31 @@ export function StudioLiveDrawer({
         aria-modal="true"
         aria-label="Studio Live"
         data-testid="studio-live-drawer"
-        className="fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[500px] bottom-[88px] z-[51] max-h-[min(74vh,600px)] flex flex-col animate-sheet-up rounded-[30px] overflow-hidden border border-slate-900/12 dark:border-white/18 bg-[rgba(255,255,255,0.96)] dark:bg-[rgba(14,19,32,0.96)] backdrop-blur-2xl shadow-[0_24px_64px_-12px_rgba(0,0,0,0.78)]"
+        className="fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[500px] bottom-[88px] z-[51] max-h-[min(74vh,600px)] flex flex-col animate-sheet-up rounded-[30px] overflow-hidden border border-black/[0.10] dark:border-white/[0.16] bg-[#FFFFFF]/95 dark:bg-[#0A0A0A]/95 backdrop-blur-2xl shadow-2xl"
       >
-        <div className="px-4 py-3 border-b border-slate-900/[0.08] dark:border-white/[0.1] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3 border-b border-black/[0.08] dark:border-white/[0.10] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white leading-tight flex items-center gap-2">
-              <Radio className="w-4 h-4 text-sky-500 dark:text-sky-300 shrink-0" />
+            <h2 className="text-sm font-semibold text-[#000000] dark:text-[#FFFFFF] leading-tight flex items-center gap-2">
+              <Radio className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF] shrink-0" />
               <span>Studio Live</span>
               {(isStreamingLocal || localWalkieActive || activeVideoStreamCount > 0 || activeTalkers > 0) && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 dark:text-rose-300 text-[10px] font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] text-[10px] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
                   Live
                 </span>
               )}
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] truncate">
               {peerCount === 0
-                ? 'Peer-to-peer WebRTC · Waiting for devices'
-                : isDemoMode
-                ? 'Preview mode · Draw, test Talk & export PNG'
-                : `Direct WebRTC to ${peerCount} ${peerCount === 1 ? 'device' : 'devices'}`}
+                ? 'Direct Transfer · Waiting for devices'
+                : `Direct Transfer to ${peerCount} ${peerCount === 1 ? 'device' : 'devices'}`}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Studio Live"
-            className="liquid-press h-8 w-8 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+            className="liquid-press h-10 w-10 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -345,7 +347,7 @@ export function StudioLiveDrawer({
           <div
             role="tablist"
             aria-label="Studio Live tools"
-            className="grid grid-cols-3 gap-1 p-1 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.07] border border-slate-900/[0.06] dark:border-white/[0.08]"
+            className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#F5F5F5] dark:bg-[#000000] border border-black/[0.08] dark:border-white/[0.12]"
           >
             {(
               [
@@ -368,8 +370,8 @@ export function StudioLiveDrawer({
                   }}
                   className={`liquid-press h-9 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                     active
-                      ? 'bg-white dark:bg-sky-400 text-slate-900 dark:text-slate-950 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] shadow-sm'
+                      : 'text-[#666666] dark:text-[#8A8A8A] hover:text-[#000000] dark:hover:text-[#FFFFFF]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -381,13 +383,13 @@ export function StudioLiveDrawer({
         </div>
 
         {mediaError && (
-          <div className="mx-4 mb-2 px-3 py-2 rounded-2xl bg-rose-500/12 border border-rose-500/25 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-200 shrink-0">
+          <div className="mx-4 mb-2 px-3 py-2 rounded-2xl bg-black/[0.06] dark:bg-white/[0.08] border border-black/[0.12] dark:border-white/[0.16] flex items-center justify-between gap-2 text-xs text-[#000000] dark:text-[#FFFFFF] shrink-0">
             <span className="min-w-0">{mediaError}</span>
             <button
               type="button"
               onClick={onClearMediaError}
               aria-label="Dismiss error"
-              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-rose-500/20 shrink-0 cursor-pointer"
+              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 shrink-0 cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -401,18 +403,21 @@ export function StudioLiveDrawer({
                 <button
                   type="button"
                   data-testid="studio-cast-screen-btn"
+                  disabled={!screenCastSupported && !localScreenStream}
                   onClick={localScreenStream ? onStopScreenCast : onStartScreenCast}
-                  className={`liquid-press p-3.5 rounded-[22px] border text-left flex flex-col gap-2 cursor-pointer transition-all ${
+                  className={`p-3.5 rounded-[22px] border text-left flex flex-col gap-2 transition-all ${
                     localScreenStream
-                      ? 'bg-rose-500/15 border-rose-400/45 text-rose-700 dark:text-rose-200'
-                      : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/[0.08] dark:border-white/[0.12] hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.1] text-slate-900 dark:text-white'
+                      ? 'liquid-press cursor-pointer bg-[#000000] dark:bg-[#FFFFFF] border-black dark:border-white text-[#FFFFFF] dark:text-[#000000]'
+                      : !screenCastSupported
+                      ? 'bg-[#F5F5F5]/70 dark:bg-white/[0.03] border-black/[0.06] dark:border-white/[0.08] text-[#000000]/55 dark:text-[#FFFFFF]/55 opacity-60 cursor-not-allowed'
+                      : 'liquid-press cursor-pointer bg-[#F5F5F5] dark:bg-white/[0.05] border-black/[0.08] dark:border-white/[0.12] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[#000000] dark:text-[#FFFFFF]'
                   }`}
                 >
                   <span
                     className={`w-9 h-9 rounded-2xl flex items-center justify-center ${
                       localScreenStream
-                        ? 'bg-rose-500 text-white'
-                        : 'bg-sky-500/15 text-blue-600 dark:text-sky-300'
+                        ? 'bg-white/20 dark:bg-black/15 text-current'
+                        : 'bg-black/[0.06] dark:bg-white/[0.10] text-[#000000] dark:text-[#FFFFFF]'
                     }`}
                   >
                     {localScreenStream ? (
@@ -425,8 +430,15 @@ export function StudioLiveDrawer({
                     <p className="text-xs font-semibold leading-tight">
                       {localScreenStream ? 'Stop Casting' : 'Cast Screen'}
                     </p>
-                    <p className="text-[10px] opacity-70 mt-0.5 leading-snug">
-                      {localScreenStream ? 'Sharing live display' : 'Share screen or tab'}
+                    <p
+                      data-testid="studio-cast-screen-subtitle"
+                      className="text-[10px] opacity-75 mt-0.5 leading-snug"
+                    >
+                      {localScreenStream
+                        ? 'Sharing live display'
+                        : !screenCastSupported
+                        ? 'Open on a laptop or PC to cast your screen'
+                        : 'Share screen or tab'}
                     </p>
                   </div>
                 </button>
@@ -437,15 +449,15 @@ export function StudioLiveDrawer({
                   onClick={localCameraStream ? onStopCameraCast : onStartCameraCast}
                   className={`liquid-press p-3.5 rounded-[22px] border text-left flex flex-col gap-2 cursor-pointer transition-all ${
                     localCameraStream
-                      ? 'bg-indigo-500/15 border-indigo-400/45 text-indigo-700 dark:text-indigo-200'
-                      : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/[0.08] dark:border-white/[0.12] hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.1] text-slate-900 dark:text-white'
+                      ? 'bg-[#000000] dark:bg-[#FFFFFF] border-black dark:border-white text-[#FFFFFF] dark:text-[#000000]'
+                      : 'bg-[#F5F5F5] dark:bg-white/[0.05] border-black/[0.08] dark:border-white/[0.12] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[#000000] dark:text-[#FFFFFF]'
                   }`}
                 >
                   <span
                     className={`w-9 h-9 rounded-2xl flex items-center justify-center ${
                       localCameraStream
-                        ? 'bg-indigo-500 text-white'
-                        : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                        ? 'bg-white/20 dark:bg-black/15 text-current'
+                        : 'bg-black/[0.06] dark:bg-white/[0.10] text-[#000000] dark:text-[#FFFFFF]'
                     }`}
                   >
                     {localCameraStream ? (
@@ -467,12 +479,12 @@ export function StudioLiveDrawer({
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-900/[0.04] dark:bg-white/[0.05] border border-slate-900/[0.07] dark:border-white/[0.09]">
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[#F5F5F5] dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.10]">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
+                  <p className="text-xs font-medium text-[#000000] dark:text-[#FFFFFF]">
                     Camera Lens
                   </p>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[10px] text-[#666666] dark:text-[#8A8A8A]">
                     {cameraFacing === 'environment' ? 'Back (environment)' : 'Front (selfie)'}
                   </p>
                 </div>
@@ -480,7 +492,7 @@ export function StudioLiveDrawer({
                   type="button"
                   data-testid="studio-flip-camera-btn"
                   onClick={onFlipCamera}
-                  className="liquid-press h-8 px-3 rounded-full bg-slate-900/8 dark:bg-white/10 hover:bg-slate-900/14 dark:hover:bg-white/16 text-xs font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  className="liquid-press h-8 px-3 rounded-full bg-black/[0.06] dark:bg-white/[0.10] hover:bg-black/[0.10] dark:hover:bg-white/[0.16] text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Flip</span>
@@ -500,15 +512,15 @@ export function StudioLiveDrawer({
                         : ''
                     }`}
                   />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-[10px] font-semibold text-white inline-flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 backdrop-blur-md text-[10px] font-semibold text-white inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                     <span>{localScreenStream ? 'Your Screen' : 'Your Camera'}</span>
                   </span>
                 </div>
               )}
 
               {remoteStreams.filter((s) => s.kind !== 'walkie').length > 0 && (
-                <p className="text-[11px] text-center text-sky-600 dark:text-sky-300 font-medium">
+                <p className="text-[11px] text-center text-[#000000] dark:text-[#FFFFFF] font-medium">
                   Receiving {remoteStreams.filter((s) => s.kind !== 'walkie').length} live stream
                   {remoteStreams.filter((s) => s.kind !== 'walkie').length > 1 ? 's' : ''} in viewer
                 </p>
@@ -521,9 +533,9 @@ export function StudioLiveDrawer({
               <div className="relative flex items-center justify-center w-36 h-36">
                 {localWalkieActive && (
                   <>
-                    <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-emerald-400/75 animate-orbit-ripple" />
-                    <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-sky-400/60 animate-orbit-ripple-delayed" />
-                    <span className="pointer-events-none absolute inset-0 rounded-full border border-cyan-300/45 animate-orbit-ripple-slow" />
+                    <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-black/60 dark:border-white/75 animate-orbit-ripple" />
+                    <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-black/40 dark:border-white/55 animate-orbit-ripple-delayed" />
+                    <span className="pointer-events-none absolute inset-0 rounded-full border border-black/25 dark:border-white/35 animate-orbit-ripple-slow" />
                   </>
                 )}
                 <button
@@ -537,8 +549,8 @@ export function StudioLiveDrawer({
                   aria-label="Hold to talk live or tap to drop voice clip"
                   className={`relative z-10 w-28 h-28 rounded-full flex flex-col items-center justify-center gap-1 touch-none select-none cursor-pointer transition-all duration-150 ${
                     localWalkieActive
-                      ? 'scale-105 bg-gradient-to-br from-emerald-400 to-sky-500 text-slate-950 shadow-[0_0_40px_rgba(52,211,153,0.65)] ring-2 ring-white/60'
-                      : 'liquid-orb text-blue-700 dark:text-sky-200 hover:scale-[1.03]'
+                      ? 'scale-105 bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] shadow-xl ring-2 ring-black/20 dark:ring-white/40'
+                      : 'liquid-orb text-[#000000] dark:text-[#FFFFFF] hover:scale-[1.03]'
                   }`}
                 >
                   <Mic className="w-8 h-8" strokeWidth={2} />
@@ -549,12 +561,12 @@ export function StudioLiveDrawer({
               </div>
 
               <div className="space-y-1">
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
+                <p className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] tabular-nums">
                   {localWalkieActive
                     ? `Live · ${(talkElapsedMs / 1000).toFixed(1)}s`
                     : 'Press & hold to stream live audio'}
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-[260px]">
+                <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] max-w-[260px]">
                   Quick tap drops a playable voice clip straight into Room Chat.
                 </p>
               </div>
@@ -565,7 +577,7 @@ export function StudioLiveDrawer({
             <div className="space-y-2.5 pt-1">
               <div
                 ref={canvasWrapRef}
-                className="relative w-full h-[250px] sm:h-[270px] rounded-[22px] overflow-hidden border border-white/15 bg-[#080c17]"
+                className="relative w-full h-[250px] sm:h-[270px] rounded-[22px] overflow-hidden border border-white/15 bg-[#000000]"
                 style={{
                   backgroundImage:
                     'radial-gradient(rgba(255,255,255,0.12) 1px, transparent 1px)',
@@ -583,16 +595,16 @@ export function StudioLiveDrawer({
                 />
                 {strokes.length === 0 && (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                    <p className="text-xs text-slate-400/70 flex items-center gap-1.5">
+                    <p className="text-xs text-[#8A8A8A] flex items-center gap-1.5">
                       <Eraser className="w-3.5 h-3.5" />
-                      <span>Sketch anything — synced live P2P</span>
+                      <span>Sketch anything — updates live on every device</span>
                     </p>
                   </div>
                 )}
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                <div className="flex items-center justify-center sm:justify-start gap-2.5" role="group" aria-label="Pen colors">
+                <div className="flex items-center justify-center sm:justify-start gap-2.5" role="group" aria-label="Pen inks">
                   {WHITEBOARD_COLORS.map((c) => {
                     const selected = penColor === c.hex;
                     return (
@@ -603,14 +615,13 @@ export function StudioLiveDrawer({
                         aria-label={`${c.label} pen`}
                         aria-pressed={selected}
                         onClick={() => setPenColor(c.hex)}
-                        className={`w-7 h-7 rounded-full cursor-pointer transition-transform ${
+                        className={`w-7 h-7 rounded-full cursor-pointer transition-transform border border-black/15 dark:border-white/25 ${
                           selected
-                            ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-slate-900'
+                            ? 'scale-110 ring-2 ring-[#000000] dark:ring-[#FFFFFF] ring-offset-2 ring-offset-[#FFFFFF] dark:ring-offset-[#0A0A0A]'
                             : 'hover:scale-105'
                         }`}
                         style={{
                           backgroundColor: c.hex,
-                          boxShadow: selected ? `0 0 12px ${c.hex}` : undefined,
                         }}
                       />
                     );
@@ -624,7 +635,7 @@ export function StudioLiveDrawer({
                     onClick={onUndoStroke}
                     disabled={strokes.length === 0}
                     aria-label="Undo last stroke"
-                    className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-medium bg-slate-900/8 dark:bg-white/10 text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
+                    className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-medium bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Undo</span>
@@ -635,7 +646,7 @@ export function StudioLiveDrawer({
                     onClick={onClearBoard}
                     disabled={strokes.length === 0}
                     aria-label="Clear whiteboard"
-                    className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-medium bg-slate-900/8 dark:bg-white/10 text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
+                    className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-medium bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Clear</span>
@@ -645,7 +656,7 @@ export function StudioLiveDrawer({
                     data-testid="wb-save-png-btn"
                     onClick={handleSaveBoardPng}
                     aria-label="Save whiteboard as PNG"
-                    className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-semibold bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 inline-flex items-center justify-center gap-1 cursor-pointer"
+                    className="liquid-press h-8 px-2.5 rounded-full text-[11px] font-semibold bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] inline-flex items-center justify-center gap-1 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>PNG</span>
@@ -653,8 +664,8 @@ export function StudioLiveDrawer({
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 px-3 py-1.5 rounded-full bg-slate-900/[0.04] dark:bg-white/[0.06]">
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide shrink-0">
+              <div className="flex items-center gap-3 px-3 py-1.5 rounded-full bg-[#F5F5F5] dark:bg-white/[0.06]">
+                <span className="text-[10px] font-semibold text-[#666666] dark:text-[#8A8A8A] uppercase tracking-wide shrink-0">
                   Size
                 </span>
                 <input
@@ -665,19 +676,18 @@ export function StudioLiveDrawer({
                   value={penSize}
                   onChange={(e) => setPenSize(Number(e.target.value))}
                   aria-label="Brush size"
-                  className="flex-1 accent-sky-400 cursor-pointer"
+                  className="flex-1 accent-[#000000] dark:accent-[#FFFFFF] cursor-pointer"
                 />
                 <span
                   className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
                   aria-hidden="true"
                 >
                   <span
-                    className="rounded-full"
+                    className="rounded-full border border-black/20 dark:border-white/20"
                     style={{
                       width: Math.max(4, Math.min(20, penSize)),
                       height: Math.max(4, Math.min(20, penSize)),
                       backgroundColor: penColor,
-                      boxShadow: `0 0 8px ${penColor}`,
                     }}
                   />
                 </span>

@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "OrbitDrop — Peer-to-Peer Sharing",
-  "short_name": "OrbitDrop",
-  "description": "Fast, private peer-to-peer file sharing across your devices with tactile Bubble Drop gestures and direct WebRTC transfers.",
+  "name": "TRIYUGA SHARE",
+  "short_name": "TRIYUGA",
+  "description": "Direct, private file sharing across your devices.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "theme_color": "#1D5BFF",
-  "background_color": "#F5F7FA",
+  "theme_color": "#000000",
+  "background_color": "#000000",
   "icons": [
     {
       "src": "/pwa-192x192.png",
@@ -28,5 +28,21 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "media",
+          "accept": ["image/*", "video/*", "audio/*", "application/*", "text/*", "*/*"]
+        }
+      ]
+    }
+  }
 }

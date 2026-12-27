@@ -6,8 +6,10 @@ import type {
   ClientSignalingMessage,
   DataChannelControlMessage,
   DeviceKind,
+  JoinMode,
   PeerInfo,
   ServerSignalingMessage,
+  SignalingErrorCode,
 } from '../shared/protocol';
 import type {
   ActiveTransfer,
@@ -21,18 +23,18 @@ import type {
 import type { StoredTransferRecord } from './indexedDb';
 import { MAX_VOICE_CLIP_BASE64_LEN, type WhiteboardStroke } from './studioHelpers';
 import {
-  LANE_BUFFER_HIGH_WATERMARK,
-  LANE_BUFFER_LOW_THRESHOLD,
+  BACKPRESSURE_POLL_MS,
+  DATA_CHANNEL_HIGH_WATERMARK,
+  DATA_CHANNEL_LABEL,
+  DATA_CHANNEL_LOW_THRESHOLD,
   LANE_LABELS,
   READ_AHEAD_BLOCK_BYTES,
-  SINGLE_LANE_HIGH_WATERMARK,
   UI_PROGRESS_THROTTLE_MS,
   WATCHDOG_TIMEOUT_MS,
   computePacketPayloadBytes,
   deriveDtlsVerificationCode,
   hashTransferId,
   packChunkPacket,
-  selectReadyLaneIndex,
   unpackChunkPacket,
 } from './transferFraming';
 
@@ -43,13 +45,14 @@ const ICE_CONFIG: RTCConfiguration = {
   ],
 };
 
-const INTERRUPTED_MESSAGE = 'Transfer interrupted — peer reconnecting';
+const INTERRUPTED_MESSAGE = 'Connection lost — reconnecting...';
 
 interface OutgoingPending {
   item: ShelfItem;
   peerId: string;
   peerName: string;
   transferIdHash: number;
+  payloadBytes: number;
   totalChunks: number;
   sentBytes: number;
   activeStreaming: boolean;
@@ -102,7 +105,9 @@ interface PeerRuntime {
 export interface MeshCallbacks {
   onSignalState: (state: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'error') => void;
   onError: (message: string) => void;
-  onJoinedSpace?: (spaceId: string, roomCode: string) => void;
+  onJoinError?: (code: SignalingErrorCode, message: string) => void;
+  onJoinedSpace?: (spaceId: string, roomCode: string, locked: boolean, peerCount: number) => void;
+  onRoomLockChange?: (locked: boolean) => void;
   onWifiPeersChange?: (peers: PeerInfo[]) => void;
   onPeerChannelOpen?: (peerId: string, peerName: string) => void;
   onTransferConfirmed?: (peerId: string, fileId: string, direction: 'send' | 'receive') => void;
@@ -163,19 +168,34 @@ export interface MeshCallbacks {
     dataBase64: string;
     sentAt: number;
   }) => void;
+  onEdgePortal?: (payload: {
+    fromPeerId: string;
+    senderName: string;
+    active: boolean;
+    edge: 'left' | 'right';
+    progress: number;
+    yRatio: number;
+    fileName: string;
+    fileSize: number;
+    itemKind: 'file' | 'note';
+    thumbBase64?: string;
+    phase: 'peeking' | 'entering' | 'released';
+  }) => void;
   getAutoAccept: () => boolean;
   isPeerTrusted: (peerId: string) => boolean;
 }
 
 export class OrbitDropMesh {
   private ws: WebSocket | null = null;
-  private reconnectTimer: number | null = null;
-  private heartbeatTimer: number | null = null;
-  private watchdogTimer: number | null = null;
+  private reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof globalThis.setInterval> | null = null;
+  private watchdogTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private intentionallyClosed = false;
 
   private roomCode: string | null = null;
   private spaceId: string | undefined = undefined;
+  private joinMode: JoinMode = 'join';
+  private confirmedInRoom = false;
   private wifiDiscoveryEnabled = true;
   private latestWifiPeers: PeerInfo[] = [];
   private selfPeerId: string;
@@ -209,10 +229,13 @@ export class OrbitDropMesh {
     roomCode: string,
     displayName: string,
     deviceKind: DeviceKind,
-    spaceId?: string
+    spaceId?: string,
+    mode: JoinMode = 'join'
   ): void {
     this.roomCode = roomCode;
     this.spaceId = spaceId;
+    this.joinMode = mode;
+    this.confirmedInRoom = false;
     this.displayName = displayName;
     this.deviceKind = deviceKind;
     this.intentionallyClosed = false;
@@ -227,6 +250,7 @@ export class OrbitDropMesh {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.sendSignal({
         type: 'join',
+        mode: this.joinMode,
         roomCode: this.roomCode,
         spaceId: this.spaceId,
         peerId: this.selfPeerId,
@@ -236,6 +260,10 @@ export class OrbitDropMesh {
     } else {
       this.openSocket();
     }
+  }
+
+  public setRoomLocked(locked: boolean): void {
+    this.sendSignal({ type: 'set-room-lock', locked });
   }
 
   public setWifiDiscovery(
@@ -283,6 +311,8 @@ export class OrbitDropMesh {
   public leaveRoom(): void {
     this.roomCode = null;
     this.spaceId = undefined;
+    this.joinMode = 'join';
+    this.confirmedInRoom = false;
     this.stopWatchdog();
     this.sendSignal({ type: 'leave' });
     for (const [pid, rt] of Array.from(this.peers.entries())) {
@@ -308,11 +338,11 @@ export class OrbitDropMesh {
   private closeSocketCompletely(): void {
     this.intentionallyClosed = true;
     if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
+      globalThis.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     if (this.heartbeatTimer !== null) {
-      window.clearInterval(this.heartbeatTimer);
+      globalThis.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
     if (this.ws) {
@@ -360,6 +390,29 @@ export class OrbitDropMesh {
 
   public sendCancel(targetPeerIds: string[], fileId: string): void {
     const msg: DataChannelControlMessage = { type: 'cancel', fileId };
+    for (const peerId of targetPeerIds) {
+      this.sendControl(peerId, msg);
+    }
+  }
+
+  public sendEdgePortal(
+    targetPeerIds: string[],
+    payload: {
+      active: boolean;
+      edge: 'left' | 'right';
+      progress: number;
+      yRatio: number;
+      fileName: string;
+      fileSize: number;
+      itemKind: 'file' | 'note';
+      thumbBase64?: string;
+      phase: 'peeking' | 'entering' | 'released';
+    }
+  ): void {
+    const msg: DataChannelControlMessage = {
+      type: 'edge-portal',
+      ...payload,
+    };
     for (const peerId of targetPeerIds) {
       this.sendControl(peerId, msg);
     }
@@ -599,6 +652,7 @@ export class OrbitDropMesh {
         peerId,
         peerName: peer.info.displayName,
         transferIdHash: hashTransferId(item.id),
+        payloadBytes,
         totalChunks,
         sentBytes: 0,
         activeStreaming: false,
@@ -870,6 +924,7 @@ export class OrbitDropMesh {
       if (this.roomCode) {
         this.sendSignal({
           type: 'join',
+          mode: this.joinMode,
           roomCode: this.roomCode,
           spaceId: this.spaceId,
           peerId: this.selfPeerId,
@@ -878,8 +933,8 @@ export class OrbitDropMesh {
         });
       }
 
-      if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = window.setInterval(() => {
+      if (this.heartbeatTimer !== null) globalThis.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = globalThis.setInterval(() => {
         this.sendSignal({ type: 'ping' });
       }, 20000);
     };
@@ -904,12 +959,12 @@ export class OrbitDropMesh {
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.heartbeatTimer !== null) {
-        window.clearInterval(this.heartbeatTimer);
+        globalThis.clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
       }
       if (!this.intentionallyClosed && (this.roomCode || this.wifiDiscoveryEnabled)) {
         this.callbacks.onSignalState('reconnecting');
-        this.reconnectTimer = window.setTimeout(() => {
+        this.reconnectTimer = globalThis.setTimeout(() => {
           this.reconnectTimer = null;
           this.openSocket();
         }, 1600);
@@ -951,11 +1006,28 @@ export class OrbitDropMesh {
     if (!peer) return;
     const lane = this.getControlLane(peer);
     if (!lane) {
+      if (msg.type === 'edge-portal') {
+        // Never backlog live drag frames before a channel is open
+        return;
+      }
       peer.pendingControl.push(msg);
       return;
     }
+    let payloadToSend: DataChannelControlMessage = msg;
+    let serialized = JSON.stringify(payloadToSend);
+    if (
+      payloadToSend.type === 'edge-portal' &&
+      serialized.length > 14_000 &&
+      payloadToSend.thumbBase64
+    ) {
+      payloadToSend = { ...payloadToSend, thumbBase64: undefined };
+      serialized = JSON.stringify(payloadToSend);
+    }
+    if (payloadToSend.type === 'edge-portal' && lane.bufferedAmount > 256 * 1024 && payloadToSend.phase === 'peeking') {
+      return;
+    }
     try {
-      lane.send(JSON.stringify(msg));
+      lane.send(serialized);
     } catch {
       // ignore send race on disconnect
     }
@@ -983,7 +1055,10 @@ export class OrbitDropMesh {
     switch (msg.type) {
       case 'joined': {
         this.spaceId = msg.spaceId;
-        this.callbacks.onJoinedSpace?.(msg.spaceId, msg.roomCode);
+        this.roomCode = msg.roomCode;
+        this.joinMode = 'reconnect';
+        this.confirmedInRoom = true;
+        this.callbacks.onJoinedSpace?.(msg.spaceId, msg.roomCode, Boolean(msg.locked), msg.peers.length);
         const activeIds = new Set(msg.peers.map((p) => p.peerId));
         for (const [existingId, rt] of Array.from(this.peers.entries())) {
           if (rt.scope === 'room' && !activeIds.has(existingId)) {
@@ -994,6 +1069,10 @@ export class OrbitDropMesh {
           this.ensurePeerConnection(peerInfo, 'room');
         }
         this.emitPeers();
+        break;
+      }
+      case 'room-lock-changed': {
+        this.callbacks.onRoomLockChange?.(Boolean(msg.locked));
         break;
       }
       case 'wifi-peers': {
@@ -1031,6 +1110,17 @@ export class OrbitDropMesh {
         break;
       }
       case 'error': {
+        if (!this.confirmedInRoom && this.roomCode) {
+          this.roomCode = null;
+          this.spaceId = undefined;
+          this.joinMode = 'join';
+          this.callbacks.onJoinError?.(msg.code, msg.message);
+          if (!this.wifiDiscoveryEnabled) {
+            this.closeSocketCompletely();
+            this.callbacks.onSignalState('idle');
+          }
+          break;
+        }
         this.callbacks.onError(msg.message);
         break;
       }
@@ -1179,11 +1269,9 @@ export class OrbitDropMesh {
     };
 
     if (this.shouldInitiate(peerInfo.peerId)) {
-      // Open 4 parallel binary RTCDataChannel lanes for sustained multi-lane throughput
-      for (const label of LANE_LABELS) {
-        const dc = pc.createDataChannel(label, { ordered: true });
-        this.attachDataChannel(runtime, dc);
-      }
+      // Single ordered binary RTCDataChannel with <= 16 KB packets prevents SCTP buffer overflow crashes
+      const dc = pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true });
+      this.attachDataChannel(runtime, dc);
       void this.createAndSendOffer(runtime);
     }
 
@@ -1193,7 +1281,16 @@ export class OrbitDropMesh {
   private attachDataChannel(runtime: PeerRuntime, dc: RTCDataChannel): void {
     runtime.lanes.set(dc.label, dc);
     dc.binaryType = 'arraybuffer';
-    dc.bufferedAmountLowThreshold = LANE_BUFFER_LOW_THRESHOLD;
+    dc.bufferedAmountLowThreshold = DATA_CHANNEL_LOW_THRESHOLD;
+
+    dc.onbufferedamountlow = () => {
+      const nowPerf = performance.now();
+      for (const pending of this.outgoing.values()) {
+        if (pending.peerId === runtime.info.peerId && pending.activeStreaming && !pending.aborted) {
+          pending.lastActivityAt = nowPerf;
+        }
+      }
+    };
 
     dc.onopen = () => {
       const hasOpenLane = this.getOpenLanes(runtime).length > 0;
@@ -1227,7 +1324,7 @@ export class OrbitDropMesh {
     dc.onclose = () => {
       const openCount = this.getOpenLanes(runtime).length;
       runtime.dataChannelOpen = openCount > 0;
-      if (dc.label === LANE_LABELS[0] || openCount === 0) {
+      if (dc.label === DATA_CHANNEL_LABEL || openCount === 0) {
         runtime.channelOpenEmitted = false;
         runtime.e2eeReady = false;
         runtime.verificationCode = undefined;
@@ -1239,7 +1336,7 @@ export class OrbitDropMesh {
     dc.onerror = () => {
       const openCount = this.getOpenLanes(runtime).length;
       runtime.dataChannelOpen = openCount > 0;
-      if (dc.label === LANE_LABELS[0] || openCount === 0) {
+      if (dc.label === DATA_CHANNEL_LABEL || openCount === 0) {
         this.abortTransfersForPeer(runtime.info.peerId, INTERRUPTED_MESSAGE);
       }
       this.emitPeers();
@@ -1460,6 +1557,22 @@ export class OrbitDropMesh {
       }
       case 'cancel': {
         this.callbacks.onIncomingPreviewCancel(fromPeerId, msg.fileId);
+        break;
+      }
+      case 'edge-portal': {
+        this.callbacks.onEdgePortal?.({
+          fromPeerId,
+          senderName,
+          active: msg.active,
+          edge: msg.edge,
+          progress: msg.progress,
+          yRatio: msg.yRatio,
+          fileName: sanitizeFileName(msg.fileName),
+          fileSize: msg.fileSize,
+          itemKind: msg.itemKind,
+          thumbBase64: msg.thumbBase64,
+          phase: msg.phase,
+        });
         break;
       }
       case 'commit': {
@@ -1792,42 +1905,107 @@ export class OrbitDropMesh {
     }
   }
 
-  private waitForAnyLaneLow(lanes: RTCDataChannel[], highWatermark: number): Promise<void> {
-    if (lanes.some((lane) => lane.readyState === 'open' && lane.bufferedAmount < highWatermark)) {
+  private waitForBufferedLowOrTick(
+    dc: RTCDataChannel,
+    pollMs: number,
+    onBufferedLowEvent?: () => void
+  ): Promise<void> {
+    if (dc.readyState !== 'open' || dc.bufferedAmount < DATA_CHANNEL_HIGH_WATERMARK) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {
       let settled = false;
-      const done = () => {
+      let timerId: ReturnType<typeof globalThis.setTimeout> | null = null;
+
+      const cleanup = () => {
+        if (timerId !== null) {
+          globalThis.clearTimeout(timerId);
+          timerId = null;
+        }
+        dc.removeEventListener('bufferedamountlow', handleLow);
+        dc.removeEventListener('close', handleDone);
+        dc.removeEventListener('error', handleDone);
+      };
+
+      const finish = () => {
         if (settled) return;
         settled = true;
-        for (const lane of lanes) {
-          lane.removeEventListener('bufferedamountlow', done);
-          lane.removeEventListener('close', done);
-          lane.removeEventListener('error', done);
-        }
+        cleanup();
         resolve();
       };
-      for (const lane of lanes) {
-        lane.addEventListener('bufferedamountlow', done);
-        lane.addEventListener('close', done);
-        lane.addEventListener('error', done);
-      }
+
+      const handleLow = () => {
+        onBufferedLowEvent?.();
+        finish();
+      };
+
+      const handleDone = () => {
+        finish();
+      };
+
+      dc.addEventListener('bufferedamountlow', handleLow);
+      dc.addEventListener('close', handleDone);
+      dc.addEventListener('error', handleDone);
+      timerId = globalThis.setTimeout(finish, pollMs);
     });
+  }
+
+  private async ensureSendBackpressure(
+    dc: RTCDataChannel,
+    pending: OutgoingPending
+  ): Promise<void> {
+    while (dc.bufferedAmount >= DATA_CHANNEL_HIGH_WATERMARK) {
+      if (pending.aborted) throw new Error('Transfer aborted.');
+      if (dc.readyState !== 'open') throw new Error('Connection closed.');
+      const beforeDrain = dc.bufferedAmount;
+      let lowEventFired = false;
+      await this.waitForBufferedLowOrTick(dc, BACKPRESSURE_POLL_MS, () => {
+        lowEventFired = true;
+      });
+      if (pending.aborted) throw new Error('Transfer aborted.');
+      if (dc.readyState !== 'open') throw new Error('Connection closed.');
+      if (lowEventFired || dc.bufferedAmount < beforeDrain) {
+        pending.lastActivityAt = performance.now();
+      }
+    }
+  }
+
+  private async sendPacketWithBackpressure(
+    dc: RTCDataChannel,
+    packet: Uint8Array<ArrayBuffer>,
+    pending: OutgoingPending
+  ): Promise<void> {
+    await this.ensureSendBackpressure(dc, pending);
+    try {
+      dc.send(packet);
+    } catch (err) {
+      if (pending.aborted || dc.readyState !== 'open') {
+        throw err;
+      }
+      // Transient SCTP buffer pressure — yield briefly and retry once
+      await this.waitForBufferedLowOrTick(dc, BACKPRESSURE_POLL_MS);
+      if (pending.aborted || dc.readyState !== 'open') {
+        throw err;
+      }
+      dc.send(packet);
+    }
   }
 
   private async streamFileChunks(runtime: PeerRuntime, pending: OutgoingPending): Promise<void> {
     const { item, peerId, peerName, transferIdHash } = pending;
     const key = `${item.id}:${peerId}`;
-    const initialLanes = this.getOpenLanes(runtime);
-    if (!item.file || initialLanes.length === 0) {
+    const dc = this.getControlLane(runtime);
+    if (!item.file || !dc || dc.readyState !== 'open') {
       this.outgoing.delete(key);
       this.syncWatchdogState();
       return;
     }
 
     const totalSize = item.file.size;
-    const payloadBytes = computePacketPayloadBytes(runtime.pc.sctp?.maxMessageSize);
+    const payloadBytes =
+      pending.payloadBytes > 0
+        ? pending.payloadBytes
+        : computePacketPayloadBytes(runtime.pc.sctp?.maxMessageSize);
     const startPerf = performance.now();
 
     pending.startedAt = startPerf;
@@ -1841,7 +2019,6 @@ export class OrbitDropMesh {
     let emaSpeed = 0;
     let chunkIndex = 0;
     let sentBytes = 0;
-    let nextLaneCursor = 0;
 
     this.callbacks.onTransferUpdate({
       id: `${item.id}:${peerId}:send`,
@@ -1862,55 +2039,35 @@ export class OrbitDropMesh {
 
     try {
       if (totalSize === 0) {
-        const lanes = this.getOpenLanes(runtime);
-        if (lanes.length === 0) throw new Error('Connection closed.');
+        if (dc.readyState !== 'open') throw new Error('Connection closed.');
         const emptyPacket = packChunkPacket(transferIdHash, 0, new Uint8Array(0));
-        lanes[0].send(emptyPacket as Uint8Array<ArrayBuffer>);
+        await this.sendPacketWithBackpressure(dc, emptyPacket as Uint8Array<ArrayBuffer>, pending);
         pending.lastActivityAt = performance.now();
       } else {
-        for (let blockStart = 0; blockStart < totalSize; blockStart += READ_AHEAD_BLOCK_BYTES) {
+        // Align each ~4 MB RAM block read to an exact multiple of payloadBytes so chunk boundaries never split mid-file
+        const blockStride = Math.max(
+          payloadBytes,
+          Math.floor(READ_AHEAD_BLOCK_BYTES / payloadBytes) * payloadBytes
+        );
+        for (let blockStart = 0; blockStart < totalSize; blockStart += blockStride) {
           if (pending.aborted) throw new Error('Transfer aborted.');
-          const blockEnd = Math.min(totalSize, blockStart + READ_AHEAD_BLOCK_BYTES);
+          const blockEnd = Math.min(totalSize, blockStart + blockStride);
           const blockBuffer = await item.file.slice(blockStart, blockEnd).arrayBuffer();
           const blockView = new Uint8Array(blockBuffer);
 
           for (let localOffset = 0; localOffset < blockView.byteLength; localOffset += payloadBytes) {
             if (pending.aborted) throw new Error('Transfer aborted.');
-
-            let openLanes = this.getOpenLanes(runtime);
-            if (openLanes.length === 0) throw new Error('All DataChannel lanes closed.');
-
-            const highWatermark =
-              openLanes.length >= 2 ? LANE_BUFFER_HIGH_WATERMARK : SINGLE_LANE_HIGH_WATERMARK;
-
-            let readyIdx = selectReadyLaneIndex(
-              openLanes.map((l) => l.bufferedAmount),
-              nextLaneCursor,
-              highWatermark
-            );
-
-            while (readyIdx === -1) {
-              if (pending.aborted) throw new Error('Transfer aborted.');
-              pending.lastActivityAt = performance.now();
-              await this.waitForAnyLaneLow(openLanes, highWatermark);
-              if (pending.aborted) throw new Error('Transfer aborted.');
-              openLanes = this.getOpenLanes(runtime);
-              if (openLanes.length === 0) throw new Error('All DataChannel lanes closed.');
-              readyIdx = selectReadyLaneIndex(
-                openLanes.map((l) => l.bufferedAmount),
-                nextLaneCursor,
-                highWatermark
-              );
-            }
-
-            const lane = openLanes[readyIdx];
-            nextLaneCursor = (readyIdx + 1) % openLanes.length;
+            if (dc.readyState !== 'open') throw new Error('Connection closed.');
 
             const sliceEnd = Math.min(blockView.byteLength, localOffset + payloadBytes);
             const payloadSlice = blockView.subarray(localOffset, sliceEnd);
             const packet = packChunkPacket(transferIdHash, chunkIndex, payloadSlice);
 
-            lane.send(packet as Uint8Array<ArrayBuffer>);
+            await this.sendPacketWithBackpressure(
+              dc,
+              packet as Uint8Array<ArrayBuffer>,
+              pending
+            );
 
             chunkIndex += 1;
             sentBytes += payloadSlice.byteLength;
@@ -2022,7 +2179,7 @@ export class OrbitDropMesh {
     const isComplete =
       offer.size === 0
         ? pending.receivedChunks >= 1
-        : pending.receivedChunks >= offer.totalChunks || pending.receivedBytes >= offer.size;
+        : pending.receivedBytes >= offer.size && pending.receivedChunks >= offer.totalChunks;
 
     if (isComplete) {
       this.incoming.delete(incomingKey);
@@ -2113,7 +2270,7 @@ export class OrbitDropMesh {
 
   private ensureWatchdogRunning(): void {
     if (this.watchdogTimer !== null) return;
-    this.watchdogTimer = window.setInterval(() => {
+    this.watchdogTimer = globalThis.setInterval(() => {
       const now = performance.now();
       const stalledByPeer = new Map<string, string[]>();
 
@@ -2163,7 +2320,7 @@ export class OrbitDropMesh {
 
   private stopWatchdog(): void {
     if (this.watchdogTimer !== null) {
-      window.clearInterval(this.watchdogTimer);
+      globalThis.clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
   }

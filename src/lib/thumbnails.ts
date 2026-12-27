@@ -73,44 +73,42 @@ export function triggerHaptic(durationMs = 15): void {
   }
 }
 
-export function generateDemoPhotoDataUrl(variant: 'cobalt' | 'cyan'): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = 480;
-  canvas.height = 360;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-
-  const grad = ctx.createLinearGradient(0, 0, 480, 360);
-  if (variant === 'cobalt') {
-    grad.addColorStop(0, '#0F172A');
-    grad.addColorStop(0.5, '#1D5BFF');
-    grad.addColorStop(1, '#7DD3FC');
-  } else {
-    grad.addColorStop(0, '#082F49');
-    grad.addColorStop(0.55, '#0284C7');
-    grad.addColorStop(1, '#67E8F9');
+export async function safeCopyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      return false;
+    }
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
   }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 480, 360);
+}
 
-  // Minimal geometric horizon arcs
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 2;
-  for (let i = 1; i <= 4; i++) {
-    ctx.beginPath();
-    ctx.arc(240, 290, 56 * i, Math.PI, Math.PI * 2);
-    ctx.stroke();
+export async function safeReadFromClipboard(): Promise<{ text: string; ok: boolean }> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      return { text: '', ok: false };
+    }
+    const text = await navigator.clipboard.readText();
+    return { text, ok: true };
+  } catch {
+    return { text: '', ok: false };
   }
+}
 
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.beginPath();
-  ctx.arc(240, 170, 42, 0, Math.PI * 2);
-  ctx.fill();
+export function getSafeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
 
-  ctx.fillStyle = variant === 'cobalt' ? 'rgba(29,91,255,0.25)' : 'rgba(8,47,73,0.25)';
-  ctx.beginPath();
-  ctx.arc(252, 162, 16, 0, Math.PI * 2);
-  ctx.fill();
-
-  return canvas.toDataURL('image/jpeg', 0.82);
+export function getSafeSessionStorage(): Storage | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  } catch {
+    return null;
+  }
 }

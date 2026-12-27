@@ -1,9 +1,9 @@
 export const WHITEBOARD_COLORS = [
-  { id: 'cyan', label: 'Cyan', hex: '#38bdf8' },
-  { id: 'violet', label: 'Violet', hex: '#a78bfa' },
-  { id: 'mint', label: 'Mint', hex: '#34d399' },
-  { id: 'coral', label: 'Coral', hex: '#fb7185' },
-  { id: 'gold', label: 'Gold', hex: '#facc15' },
+  { id: 'white', label: 'Pure White', hex: '#FFFFFF' },
+  { id: 'silver', label: 'Silver', hex: '#D4D4D4' },
+  { id: 'ash', label: 'Ash Gray', hex: '#A3A3A3' },
+  { id: 'slate', label: 'Neutral Gray', hex: '#737373' },
+  { id: 'graphite', label: 'Graphite', hex: '#404040' },
 ] as const;
 
 export const VOICE_TAP_THRESHOLD_MS = 550;
@@ -83,6 +83,13 @@ export function isVoiceClipTap(holdDurationMs: number): boolean {
   return holdDurationMs < VOICE_TAP_THRESHOLD_MS;
 }
 
+export function isScreenCastSupported(
+  nav: { mediaDevices?: { getDisplayMedia?: unknown } } | undefined =
+    typeof navigator !== 'undefined' ? navigator : undefined
+): boolean {
+  return Boolean(nav?.mediaDevices && typeof nav.mediaDevices.getDisplayMedia === 'function');
+}
+
 export function drawWhiteboardStroke(
   ctx: CanvasRenderingContext2D,
   stroke: WhiteboardStroke,
@@ -96,8 +103,8 @@ export function drawWhiteboardStroke(
   ctx.lineWidth = Math.max(1.5, stroke.size);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.shadowColor = stroke.color;
-  ctx.shadowBlur = Math.min(10, stroke.size * 0.9);
+  ctx.shadowColor = 'rgba(255, 255, 255, 0.14)';
+  ctx.shadowBlur = Math.min(4, stroke.size * 0.35);
 
   if (stroke.points.length === 1) {
     const p = denormalizePoint(stroke.points[0], width, height);

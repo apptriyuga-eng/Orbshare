@@ -1,6 +1,7 @@
 import { Download, Share2 } from 'lucide-react';
 import { useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ModalPortal } from './ModalPortal';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -12,7 +13,7 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
 
   if (isInstalled) {
     return (
-      <span className="text-xs text-slate-500 dark:text-slate-400">
+      <span className="text-xs text-[#666666] dark:text-[#8A8A8A]">
         Installed as an app
       </span>
     );
@@ -23,14 +24,14 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
       <button
         type="button"
         onClick={() => void install()}
-        className={`inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors cursor-pointer ${
+        className={`inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-colors cursor-pointer ${
           compact
-            ? 'min-h-[40px] px-3.5 text-xs bg-[#EBF1FF] dark:bg-[#38BDF8]/15 text-[#1D5BFF] dark:text-[#38BDF8] hover:bg-[#DCE7FF] dark:hover:bg-[#38BDF8]/25'
-            : 'w-full min-h-[44px] px-4 text-sm bg-[#1D5BFF] dark:bg-[#38BDF8] text-white dark:text-[#082F49] hover:bg-[#1448D6] dark:hover:bg-[#22D3EE]'
+            ? 'min-h-[40px] px-3.5 text-xs bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] hover:bg-black/[0.10] dark:hover:bg-white/[0.14]'
+            : 'w-full min-h-[44px] px-4 text-sm bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] hover:bg-neutral-800 dark:hover:bg-neutral-200'
         }`}
       >
         <Download className="w-4 h-4" />
-        <span>Add to Home Screen</span>
+        <span>Install App</span>
       </button>
     );
   }
@@ -40,53 +41,52 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
       <button
         type="button"
         onClick={() => setShowIOSGuide(true)}
-        className={`inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors cursor-pointer ${
+        className={`inline-flex items-center justify-center gap-2 rounded-full font-medium transition-colors cursor-pointer ${
           compact
-            ? 'min-h-[40px] px-3.5 text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-            : 'w-full min-h-[44px] px-4 text-sm bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+            ? 'min-h-[44px] px-3.5 text-xs bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] hover:bg-black/[0.10] dark:hover:bg-white/[0.14]'
+            : 'w-full min-h-[44px] px-4 text-sm bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] hover:bg-black/[0.10] dark:hover:bg-white/[0.14]'
         }`}
       >
         <Share2 className="w-4 h-4" />
-        <span>{isIOS ? 'Install on iOS' : 'Add to Home Screen'}</span>
+        <span>Install App</span>
       </button>
 
-      {showIOSGuide && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+      <ModalPortal
+        open={showIOSGuide}
+        onClose={() => setShowIOSGuide(false)}
+        ariaLabel="Install TRIYUGA SHARE"
+        zIndexClass="z-[85]"
+        align="center"
+        testId="pwa-install-guide-modal"
+        backdropClassName="bg-black/65 backdrop-blur-md"
+        contentClassName="w-full max-w-sm rounded-3xl bg-[#FFFFFF] dark:bg-[#0A0A0A] border border-black/[0.10] dark:border-white/[0.16] p-6 shadow-2xl"
+      >
+        <h3 className="text-lg font-semibold text-[#000000] dark:text-[#FFFFFF]">
+          Install TRIYUGA SHARE
+        </h3>
+        <p className="mt-2.5 text-sm leading-relaxed text-[#666666] dark:text-[#8A8A8A]">
+          {isIOS ? (
+            <>
+              1. Tap the <strong className="text-[#000000] dark:text-[#FFFFFF]">Share</strong> icon in Safari&apos;s toolbar.<br />
+              2. Scroll down and tap <strong className="text-[#000000] dark:text-[#FFFFFF]">Add to Home Screen</strong>.
+            </>
+          ) : (
+            <>
+              Open your browser menu (Chrome, Edge, or Safari) and choose{' '}
+              <strong className="text-[#000000] dark:text-[#FFFFFF]">Install TRIYUGA SHARE</strong> or{' '}
+              <strong className="text-[#000000] dark:text-[#FFFFFF]">Add to Home Screen</strong> for a full-screen app experience.
+            </>
+          )}
+        </p>
+        <button
+          type="button"
+          data-autofocus="true"
           onClick={() => setShowIOSGuide(false)}
+          className="mt-5 w-full min-h-[44px] rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] text-sm font-semibold cursor-pointer"
         >
-          <div
-            role="dialog"
-            aria-label="Add OrbitDrop to Home Screen"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#131D31] border border-slate-200 dark:border-slate-800 p-6 shadow-2xl"
-          >
-            <h3 className="text-lg font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-              Add OrbitDrop to Home Screen
-            </h3>
-            <p className="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              {isIOS ? (
-                <>
-                  1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.<br />
-                  2. Scroll down and tap <strong>Add to Home Screen</strong>.
-                </>
-              ) : (
-                <>
-                  Open your browser menu (Chrome, Edge, or Safari) and choose{' '}
-                  <strong>Install OrbitDrop</strong> or <strong>Add to Home Screen</strong> for a full-screen experience with zero download.
-                </>
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(false)}
-              className="mt-5 w-full min-h-[44px] rounded-xl bg-[#1D5BFF] dark:bg-[#38BDF8] text-white dark:text-[#082F49] text-sm font-medium cursor-pointer"
-            >
-              Got it
-            </button>
-          </div>
-        </div>
-      )}
+          Got it
+        </button>
+      </ModalPortal>
     </>
   );
 }

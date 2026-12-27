@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BACKPRESSURE_POLL_MS,
   BINARY_HEADER_BYTES,
+  DATA_CHANNEL_HIGH_WATERMARK,
+  DATA_CHANNEL_LOW_THRESHOLD,
+  DEFAULT_CHUNK_PAYLOAD_BYTES,
+  LANE_COUNT,
+  MAX_WIRE_PACKET_BYTES,
+  READ_AHEAD_BLOCK_BYTES,
+  WATCHDOG_TIMEOUT_MS,
   computeBeamDurationSeconds,
   computePacketPayloadBytes,
   deriveDtlsVerificationCode,
@@ -21,12 +29,17 @@ test('hashTransferId returns deterministic unsigned 32-bit values', () => {
   assert.ok(h1 >= 0 && h1 <= 0xffffffff);
 });
 
-test('packChunkPacket and unpackChunkPacket round-trip header and payload', () => {
+test('packChunkPacket and unpackChunkPacket round-trip header and payload within 16,384 B limit', () => {
   const transferIdHash = hashTransferId('transfer-42');
   const payload = new Uint8Array([0, 12, 255, 64, 9]);
   const packet = packChunkPacket(transferIdHash, 1337, payload);
 
   assert.equal(packet.byteLength, BINARY_HEADER_BYTES + payload.byteLength);
+
+  const maxPayload = new Uint8Array(DEFAULT_CHUNK_PAYLOAD_BYTES);
+  const maxPacket = packChunkPacket(transferIdHash, 0, maxPayload);
+  assert.equal(maxPacket.byteLength, MAX_WIRE_PACKET_BYTES);
+  assert.ok(maxPacket.byteLength <= 16384);
 
   const wireBuffer = packet.buffer.slice(
     packet.byteOffset,
@@ -44,11 +57,20 @@ test('unpackChunkPacket rejects truncated buffers', () => {
   assert.equal(unpackChunkPacket(new ArrayBuffer(7)), null);
 });
 
-test('computePacketPayloadBytes respects 64 KB cap and 8-byte header headroom', () => {
-  assert.equal(computePacketPayloadBytes(undefined), 65536 - BINARY_HEADER_BYTES);
-  assert.equal(computePacketPayloadBytes(262144), 65536 - BINARY_HEADER_BYTES);
+test('computePacketPayloadBytes and channel thresholds enforce safe WebRTC limits', () => {
+  assert.equal(LANE_COUNT, 1);
+  assert.equal(DEFAULT_CHUNK_PAYLOAD_BYTES, 16376);
+  assert.equal(READ_AHEAD_BLOCK_BYTES, 4 * 1024 * 1024);
+  assert.equal(DATA_CHANNEL_LOW_THRESHOLD, 128 * 1024);
+  assert.equal(DATA_CHANNEL_HIGH_WATERMARK, 512 * 1024);
+  assert.equal(BACKPRESSURE_POLL_MS, 100);
+  assert.equal(WATCHDOG_TIMEOUT_MS, 15000);
+
+  assert.equal(computePacketPayloadBytes(undefined), 16384 - BINARY_HEADER_BYTES);
+  assert.equal(computePacketPayloadBytes(262144), 16384 - BINARY_HEADER_BYTES);
   assert.equal(computePacketPayloadBytes(16384), 16384 - BINARY_HEADER_BYTES);
-  assert.equal(computePacketPayloadBytes(512), 65536 - BINARY_HEADER_BYTES);
+  assert.equal(computePacketPayloadBytes(8192), 8192 - BINARY_HEADER_BYTES);
+  assert.equal(computePacketPayloadBytes(512), 16384 - BINARY_HEADER_BYTES);
 });
 
 test('extractDtlsFingerprintFromSdp parses and normalizes sha-256 fingerprint', () => {

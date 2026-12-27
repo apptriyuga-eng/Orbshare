@@ -13,7 +13,6 @@ import type { ConnectedPeer } from '../types/app.ts';
 function baseInput(overrides: Partial<DeriveIslandInput> = {}): DeriveIslandInput {
   return {
     inRoom: true,
-    isDemoMode: false,
     isWifiMode: false,
     roomCode: '482910',
     isOnline: true,
@@ -65,7 +64,7 @@ test('deriveIslandMode prioritizes urgent interactive alerts over background sta
     'transfer-expanded'
   );
 
-  // Incoming offer beats active transfer, live media, and toast
+  // Incoming offers now render in IncomingOfferModal instead of hijacking the top pill
   const withOffer = deriveIslandMode({
     ...withTransfer,
     localScreenActive: true,
@@ -85,7 +84,7 @@ test('deriveIslandMode prioritizes urgent interactive alerts over background sta
       },
     ],
   });
-  assert.equal(withOffer, 'offer');
+  assert.equal(withOffer, 'media-live');
 
   // Clipboard & Completed Drop beat preview and active transfer
   assert.equal(
@@ -150,10 +149,10 @@ test('deriveIslandMode resolves media-walkie, media-live, preview, and toast cor
   assert.equal(deriveIslandMode(baseInput({ isOnline: false })), 'toast');
 });
 
-test('getIslandGeometry matches compact ~168x38 idle capsule and expanded shapes', () => {
+test('getIslandGeometry matches compact ~168x44 idle capsule and expanded shapes', () => {
   const idle = getIslandGeometry('idle', true);
   assert.equal(idle.widthPx, 168);
-  assert.equal(idle.minHeightPx, 38);
+  assert.equal(idle.minHeightPx, 44);
   assert.equal(idle.expanded, false);
 
   const roomCard = getIslandGeometry('room-card', true);

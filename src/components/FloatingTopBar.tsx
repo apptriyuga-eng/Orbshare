@@ -1,5 +1,6 @@
-import { Orbit, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import type { DeviceKind } from '../shared/protocol';
+import { TriyugaLogo } from './TriyugaLogo';
 
 interface FloatingTopBarProps {
   deviceName: string;
@@ -19,16 +20,16 @@ export function FloatingTopBar({
       className="pointer-events-none fixed inset-x-0 z-50 px-3 sm:px-6"
     >
       <div className="max-w-5xl mx-auto flex items-center justify-between">
-        {/* Left Corner Orb: OrbitDrop / Device Name */}
+        {/* Left Corner Orb: TRIYUGA SHARE Mark / Device Name */}
         <button
           type="button"
           data-testid="corner-device-orb"
           onClick={onOpenRename}
-          title={`Device: ${deviceName}`}
-          aria-label={`OrbitDrop device: ${deviceName}. Tap to rename`}
-          className="pointer-events-auto liquid-orb liquid-press w-[38px] h-[38px] sm:w-10 sm:h-10 flex items-center justify-center text-blue-600 dark:text-sky-300 shrink-0 cursor-pointer"
+          title={`TRIYUGA SHARE · ${deviceName}`}
+          aria-label={`TRIYUGA SHARE device: ${deviceName}. Tap to rename`}
+          className="pointer-events-auto liquid-orb liquid-press w-11 h-11 flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shrink-0 cursor-pointer"
         >
-          <Orbit className="w-[18px] h-[18px] sm:w-5 sm:h-5" strokeWidth={2.1} />
+          <TriyugaLogo className="w-[19px] h-[19px] sm:w-5 sm:h-5" strokeWidth={2.5} />
         </button>
 
         {/* Right Corner Orb: Settings / Theme */}
@@ -38,9 +39,9 @@ export function FloatingTopBar({
           onClick={onOpenSettings}
           title="Settings & Theme"
           aria-label="Open settings and theme"
-          className="pointer-events-auto liquid-orb liquid-press w-[38px] h-[38px] sm:w-10 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer"
+          className="pointer-events-auto liquid-orb liquid-press w-11 h-11 flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shrink-0 cursor-pointer"
         >
-          <Settings className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.95} />
+          <Settings className="w-[19px] h-[19px]" strokeWidth={1.8} />
         </button>
       </div>
     </header>

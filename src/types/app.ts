@@ -11,7 +11,6 @@ export interface ShelfItem {
   previewUrl?: string;
   thumbBase64?: string;
   createdAt: number;
-  isDemoSample?: boolean;
 }
 
 export type PeerConnectionState = 'connecting' | 'connected' | 'disconnected' | 'failed';
@@ -21,7 +20,6 @@ export interface ConnectedPeer extends PeerInfo {
   dataChannelOpen: boolean;
   e2eeReady: boolean;
   verificationCode?: string;
-  isDemo?: boolean;
   batteryLevel?: number; // 0..100 integer
   batteryCharging?: boolean;
   isSpeaking?: boolean;

@@ -8,8 +8,8 @@ import {
 
 test('formatUnreadTabTitle formats count and device name cleanly', () => {
   assert.equal(formatUnreadTabTitle(0, 'Pixel 9'), DEFAULT_APP_TITLE);
-  assert.equal(formatUnreadTabTitle(1, 'Pixel 9'), '(1) New from Pixel 9 — OrbitDrop');
-  assert.equal(formatUnreadTabTitle(3, 'MacBook Pro'), '(3) New from MacBook Pro — OrbitDrop');
+  assert.equal(formatUnreadTabTitle(1, 'Pixel 9'), '(1) New from Pixel 9 — TRIYUGA SHARE');
+  assert.equal(formatUnreadTabTitle(3, 'MacBook Pro'), '(3) New from MacBook Pro — TRIYUGA SHARE');
 });
 
 test('buildNotificationPayload formats incoming file, chat, clip, and ring events', () => {

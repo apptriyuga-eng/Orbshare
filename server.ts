@@ -7,7 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import {
   MAX_ROOM_PEERS,
   MAX_SIGNALING_PAYLOAD_BYTES,
-  SPACE_ID_REGEX,
+  generateRoomCode,
   isValidPeerId,
   isValidRoomCode,
   sanitizeDeviceKind,
@@ -18,6 +18,12 @@ import type {
   PeerInfo,
   ServerSignalingMessage,
 } from './src/shared/protocol.ts';
+import {
+  JoinRateLimiter,
+  isValidSpaceToken,
+  sanitizeJoinMode,
+  validateJoinAccess,
+} from './src/shared/roomSecurity.ts';
 import { DailyIpHasher, normalizeClientIp } from './src/shared/wifiDiscovery.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -34,6 +40,7 @@ interface RoomMember {
 interface ActiveRoom {
   spaceId: string;
   roomCode: string;
+  locked: boolean;
   members: Map<string, RoomMember>;
 }
 
@@ -44,13 +51,23 @@ const codeToRoomKey = new Map<string, string>();
 // Same Wi-Fi ephemeral presence keyed by daily-salted IP hash
 const wifiGroups = new Map<string, Map<string, RoomMember>>();
 const dailyIpHasher = new DailyIpHasher();
-
-function isValidSpaceToken(raw: unknown): raw is string {
-  return typeof raw === 'string' && SPACE_ID_REGEX.test(raw);
-}
+const joinRateLimiter = new JoinRateLimiter();
 
 function generateSpaceToken(): string {
   return `spc_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+}
+
+function allocateUnusedRoomCode(preferredCode: string): string {
+  if (!codeToRoomKey.has(preferredCode)) {
+    return preferredCode;
+  }
+  for (let i = 0; i < 40; i++) {
+    const candidate = generateRoomCode();
+    if (!codeToRoomKey.has(candidate)) {
+      return candidate;
+    }
+  }
+  return preferredCode;
 }
 
 function sendJson(socket: WebSocket, payload: ServerSignalingMessage): void {
@@ -142,7 +159,7 @@ async function startServer(): Promise<void> {
 
   // Explicitly block any unexpected upload attempts
   app.post('/api/*', (_req, res) => {
-    res.status(404).json({ error: 'OrbitDrop transfers files strictly peer-to-peer.' });
+    res.status(404).json({ error: 'TRIYUGA SHARE transfers files directly between devices.' });
   });
 
   const httpServer = http.createServer(app);
@@ -234,12 +251,12 @@ async function startServer(): Promise<void> {
         sendJson(socket, {
           type: 'error',
           code: 'INVALID_MESSAGE',
-          message: 'Binary data is not accepted on the signaling channel.',
+          message: 'Unsupported message format.',
         });
         return;
       }
 
-      // Simple per-connection rate guard against signaling floods
+      // Simple per-connection rate guard against flooding
       const now = Date.now();
       if (now - messageWindowStart > 1000) {
         messageWindowStart = now;
@@ -250,7 +267,7 @@ async function startServer(): Promise<void> {
         sendJson(socket, {
           type: 'error',
           code: 'RATE_LIMIT',
-          message: 'Too many signaling messages. Please wait a moment.',
+          message: 'Too many requests right now. Please wait a moment.',
         });
         return;
       }
@@ -262,7 +279,7 @@ async function startServer(): Promise<void> {
         sendJson(socket, {
           type: 'error',
           code: 'INVALID_MESSAGE',
-          message: 'Malformed signaling message.',
+          message: 'Could not read that request.',
         });
         return;
       }
@@ -271,7 +288,7 @@ async function startServer(): Promise<void> {
         sendJson(socket, {
           type: 'error',
           code: 'INVALID_MESSAGE',
-          message: 'Missing signaling message type.',
+          message: 'Incomplete request.',
         });
         return;
       }
@@ -341,17 +358,60 @@ async function startServer(): Promise<void> {
       }
 
       if (message.type === 'join') {
-        if (!isValidRoomCode(message.roomCode) || !isValidPeerId(message.peerId)) {
+        const trimmedCode =
+          typeof message.roomCode === 'string' ? message.roomCode.trim() : '';
+        const peerId = typeof message.peerId === 'string' ? message.peerId : '';
+        const requestedMode = sanitizeJoinMode(message.mode);
+
+        let lookupRoomKey: string | undefined;
+        let lookupRoom: ActiveRoom | undefined;
+        if (requestedMode === 'reconnect' && isValidSpaceToken(message.spaceId)) {
+          lookupRoomKey = `space:${message.spaceId}`;
+          lookupRoom = rooms.get(lookupRoomKey);
+          if (!lookupRoom && isValidRoomCode(trimmedCode)) {
+            const byCodeKey = codeToRoomKey.get(trimmedCode);
+            if (byCodeKey && rooms.has(byCodeKey)) {
+              lookupRoomKey = byCodeKey;
+              lookupRoom = rooms.get(byCodeKey);
+            }
+          }
+        } else if (isValidRoomCode(trimmedCode)) {
+          const byCodeKey = codeToRoomKey.get(trimmedCode);
+          if (byCodeKey && rooms.has(byCodeKey)) {
+            lookupRoomKey = byCodeKey;
+            lookupRoom = rooms.get(byCodeKey);
+          }
+        }
+
+        const validation = validateJoinAccess({
+          mode: requestedMode,
+          roomCode: trimmedCode,
+          spaceId: message.spaceId,
+          peerId,
+          clientIp,
+          existingRoom: lookupRoom
+            ? {
+                locked: lookupRoom.locked,
+                memberCount: lookupRoom.members.size,
+                hasMember: Boolean(peerId && lookupRoom.members.has(peerId)),
+              }
+            : null,
+          rateLimiter: joinRateLimiter,
+          nowMs: now,
+        });
+
+        if (!validation.ok) {
+          if (validation.recordFailure) {
+            joinRateLimiter.recordFailure(clientIp, now);
+          }
           sendJson(socket, {
             type: 'error',
-            code: 'INVALID_ROOM',
-            message: 'Enter a valid 6-digit room code.',
+            code: validation.code,
+            message: validation.message,
           });
           return;
         }
 
-        const roomCode = message.roomCode.trim();
-        const peerId = message.peerId;
         const displayName = sanitizeDisplayName(message.displayName || 'Device');
         const deviceKind = sanitizeDeviceKind(message.deviceKind);
 
@@ -361,7 +421,7 @@ async function startServer(): Promise<void> {
           const sameRoomTarget =
             prevRoom &&
             ((isValidSpaceToken(message.spaceId) && prevRoom.spaceId === message.spaceId) ||
-              (!isValidSpaceToken(message.spaceId) && prevRoom.roomCode === roomCode)) &&
+              (!isValidSpaceToken(message.spaceId) && prevRoom.roomCode === trimmedCode)) &&
             currentPeerId === peerId;
           if (!sameRoomTarget) {
             removeFromRoom(currentRoomKey, currentPeerId, socket);
@@ -370,26 +430,38 @@ async function startServer(): Promise<void> {
 
         let targetRoomKey: string;
         let resolvedSpaceId: string;
+        let resolvedRoomCode = trimmedCode;
 
-        if (isValidSpaceToken(message.spaceId)) {
-          resolvedSpaceId = message.spaceId;
+        if (validation.effectiveMode === 'create') {
+          resolvedSpaceId =
+            isValidSpaceToken(message.spaceId) && !rooms.has(`space:${message.spaceId}`)
+              ? message.spaceId
+              : generateSpaceToken();
+          resolvedRoomCode = allocateUnusedRoomCode(trimmedCode);
           targetRoomKey = `space:${resolvedSpaceId}`;
-        } else {
-          const existingCodeKey = codeToRoomKey.get(roomCode);
-          if (existingCodeKey && rooms.has(existingCodeKey)) {
-            targetRoomKey = existingCodeKey;
-            resolvedSpaceId = rooms.get(existingCodeKey)!.spaceId;
+        } else if (validation.effectiveMode === 'reconnect') {
+          if (lookupRoom && lookupRoomKey) {
+            targetRoomKey = lookupRoomKey;
+            resolvedSpaceId = lookupRoom.spaceId;
+            resolvedRoomCode = lookupRoom.roomCode;
           } else {
-            resolvedSpaceId = generateSpaceToken();
+            resolvedSpaceId = message.spaceId as string;
+            resolvedRoomCode = allocateUnusedRoomCode(trimmedCode);
             targetRoomKey = `space:${resolvedSpaceId}`;
           }
+        } else {
+          // Strict join: lookupRoom was already validated non-empty and unlocked
+          targetRoomKey = lookupRoomKey!;
+          resolvedSpaceId = lookupRoom!.spaceId;
+          resolvedRoomCode = lookupRoom!.roomCode;
         }
 
         let room = rooms.get(targetRoomKey);
         if (!room) {
           room = {
             spaceId: resolvedSpaceId,
-            roomCode,
+            roomCode: resolvedRoomCode,
+            locked: false,
             members: new Map<string, RoomMember>(),
           };
           rooms.set(targetRoomKey, room);
@@ -435,6 +507,7 @@ async function startServer(): Promise<void> {
           type: 'joined',
           roomCode: room.roomCode,
           spaceId: room.spaceId,
+          locked: room.locked,
           self: selfInfo,
           peers: otherPeers,
         });
@@ -446,6 +519,23 @@ async function startServer(): Promise<void> {
             : { type: 'peer-joined', peer: selfInfo },
           peerId
         );
+        return;
+      }
+
+      if (message.type === 'set-room-lock') {
+        if (!currentRoomKey || !currentPeerId) return;
+        const room = rooms.get(currentRoomKey);
+        if (!room) return;
+        const member = room.members.get(currentPeerId);
+        if (!member || member.socket !== socket) return;
+        if (typeof message.locked !== 'boolean') return;
+
+        room.locked = message.locked;
+        broadcastToRoom(currentRoomKey, {
+          type: 'room-lock-changed',
+          locked: room.locked,
+          byPeerId: currentPeerId,
+        });
         return;
       }
 
@@ -572,11 +662,11 @@ async function startServer(): Promise<void> {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`OrbitDrop signaling server running on http://localhost:${PORT}`);
+    console.log(`TRIYUGA SHARE server running on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start OrbitDrop server:', err);
+  console.error('Failed to start TRIYUGA SHARE server:', err);
   process.exit(1);
 });

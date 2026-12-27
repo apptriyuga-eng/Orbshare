@@ -40,7 +40,6 @@ export interface IslandToastState {
 
 export interface DeriveIslandInput {
   inRoom: boolean;
-  isDemoMode: boolean;
   isWifiMode: boolean;
   roomCode: string;
   isOnline: boolean;
@@ -79,7 +78,6 @@ export interface PeerSafetyCode {
 }
 
 export function deriveIslandMode(input: DeriveIslandInput): DynamicIslandMode {
-  if (input.offers.length > 0) return 'offer';
   if (input.clipboard) return 'clipboard';
   if (input.completedDrop) return 'completed-drop';
   if (input.preview) return 'preview';
@@ -157,7 +155,7 @@ export function getIslandGeometry(
     case 'idle':
       return {
         widthPx: hasRoomCode ? 168 : 164,
-        minHeightPx: 38,
+        minHeightPx: 44,
         borderRadiusPx: 999,
         expanded: false,
       };

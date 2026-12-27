@@ -9,13 +9,15 @@ import {
   LayoutGrid,
   List,
   Lock,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StoredTransferRecord } from '../lib/indexedDb';
-import { triggerBlobDownload } from '../lib/thumbnails';
+import { safeCopyToClipboard, triggerBlobDownload } from '../lib/thumbnails';
 import { formatBytes, formatSpeed, sanitizeFileName } from '../shared/protocol';
+import { ModalPortal } from './ModalPortal';
 
 interface HistoryDrawerProps {
   open: boolean;
@@ -45,10 +47,48 @@ export function HistoryDrawer({
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [filter, setFilter] = useState<'all' | 'receive' | 'send'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [pendingClear, setPendingClear] = useState(false);
+  const clearTimerRef = useRef<number | null>(null);
+  const onClearAllRef = useRef(onClearAll);
+
+  useEffect(() => {
+    onClearAllRef.current = onClearAll;
+  }, [onClearAll]);
+
+  useEffect(() => {
+    return () => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+        clearTimerRef.current = null;
+        onClearAllRef.current();
+      }
+    };
+  }, []);
 
   if (!open) return null;
 
-  const filtered = records.filter((r) => (filter === 'all' ? true : r.direction === filter));
+  const visibleRecords = pendingClear ? [] : records;
+  const filtered = visibleRecords.filter((r) => (filter === 'all' ? true : r.direction === filter));
+
+  const handleRequestClearAll = () => {
+    if (clearTimerRef.current !== null) {
+      window.clearTimeout(clearTimerRef.current);
+    }
+    setPendingClear(true);
+    clearTimerRef.current = window.setTimeout(() => {
+      clearTimerRef.current = null;
+      setPendingClear(false);
+      onClearAllRef.current();
+    }, 5000);
+  };
+
+  const handleUndoClearAll = () => {
+    if (clearTimerRef.current !== null) {
+      window.clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = null;
+    }
+    setPendingClear(false);
+  };
 
   const handleDownload = (record: StoredTransferRecord) => {
     if (record.itemKind === 'note') {
@@ -63,12 +103,10 @@ export function HistoryDrawer({
   };
 
   const handleCopy = async (record: StoredTransferRecord) => {
-    try {
-      await navigator.clipboard.writeText(record.noteText ?? '');
+    const ok = await safeCopyToClipboard(record.noteText ?? '');
+    if (ok) {
       setCopiedId(record.id);
       window.setTimeout(() => setCopiedId(null), 1500);
-    } catch {
-      // ignore
     }
   };
 
@@ -86,34 +124,35 @@ export function HistoryDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm sm:p-4"
-      onClick={onClose}
+    <ModalPortal
+      open={open}
+      onClose={onClose}
+      ariaLabel="Transfer History"
+      zIndexClass="z-[80]"
+      align="bottom-sm-center"
+      testId="history-drawer"
+      backdropClassName="bg-black/62 backdrop-blur-md"
+      contentClassName="w-full sm:max-w-2xl max-h-[86vh] flex flex-col animate-sheet-up rounded-t-3xl sm:rounded-3xl bg-[#FFFFFF] dark:bg-[#0A0A0A] border-t sm:border border-black/[0.10] dark:border-white/[0.16] shadow-2xl overflow-hidden"
     >
-      <div
-        role="dialog"
-        aria-label="Transfer History"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[86vh] flex flex-col animate-sheet-up rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131D31] border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
-      >
-        <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-3 shrink-0" />
+        <div className="sm:hidden w-10 h-1 rounded-full bg-black/20 dark:bg-white/25 mx-auto mt-3 shrink-0" />
 
-        <div className="px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 pt-4 pb-3 border-b border-black/[0.08] dark:border-white/[0.10] flex items-center justify-between gap-3 shrink-0">
           <div>
-            <h3 className="text-lg font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
+            <h3 className="text-lg font-semibold text-[#000000] dark:text-[#FFFFFF]">
               Transfer History
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {records.length} {records.length === 1 ? 'transfer' : 'transfers'} stored locally
+            <p className="text-xs text-[#666666] dark:text-[#8A8A8A] tabular-nums">
+              {visibleRecords.length} {visibleRecords.length === 1 ? 'transfer' : 'transfers'} · Saved on this device
             </p>
           </div>
 
           <div className="flex items-center gap-1.5">
-            {records.length > 0 && (
+            {visibleRecords.length > 0 && (
               <button
                 type="button"
-                onClick={onClearAll}
-                className="min-h-[36px] px-2.5 rounded-xl text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                data-testid="history-clear-all-btn"
+                onClick={handleRequestClearAll}
+                className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#666666] hover:text-[#000000] dark:text-[#8A8A8A] dark:hover:text-[#FFFFFF] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 Clear all
               </button>
@@ -122,16 +161,35 @@ export function HistoryDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close history"
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
+        {pendingClear && (
+          <div
+            role="status"
+            data-testid="history-undo-bar"
+            className="mx-5 mt-3 px-4 py-2.5 rounded-2xl bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] flex items-center justify-between gap-3 shrink-0"
+          >
+            <span className="text-xs font-medium">History cleared</span>
+            <button
+              type="button"
+              data-testid="history-undo-btn"
+              onClick={handleUndoClearAll}
+              className="min-h-[36px] px-3 rounded-full text-xs font-semibold bg-white/15 dark:bg-black/12 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Undo</span>
+            </button>
+          </div>
+        )}
+
         {/* Filter & List/Grid View Toolbar */}
-        <div className="px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0E1626]">
+        <div className="px-5 py-2.5 border-b border-black/[0.08] dark:border-white/[0.10] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F5F5F5] dark:bg-[#000000]">
             {(['all', 'receive', 'send'] as const).map((tab) => (
               <button
                 key={tab}
@@ -139,8 +197,8 @@ export function HistoryDrawer({
                 onClick={() => setFilter(tab)}
                 className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   filter === tab
-                    ? 'bg-white dark:bg-[#1A2740] text-[#0F172A] dark:text-[#F1F5F9] shadow-sm'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                    ? 'bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-sm'
+                    : 'text-[#666666] dark:text-[#8A8A8A] hover:text-[#000000] dark:hover:text-[#FFFFFF]'
                 }`}
               >
                 {tab === 'all' ? 'All' : tab === 'receive' ? 'Received' : 'Sent'}
@@ -148,7 +206,7 @@ export function HistoryDrawer({
             ))}
           </div>
 
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0E1626]">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F5F5F5] dark:bg-[#000000]">
             <button
               type="button"
               onClick={() => setViewMode('list')}
@@ -156,8 +214,8 @@ export function HistoryDrawer({
               aria-pressed={viewMode === 'list'}
               className={`min-h-[30px] min-w-[32px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-white dark:bg-[#1A2740] text-[#1D5BFF] dark:text-[#38BDF8] shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-sm'
+                  : 'text-[#666666] dark:text-[#8A8A8A]'
               }`}
             >
               <List className="w-4 h-4" />
@@ -169,8 +227,8 @@ export function HistoryDrawer({
               aria-pressed={viewMode === 'grid'}
               className={`min-h-[30px] min-w-[32px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-white dark:bg-[#1A2740] text-[#1D5BFF] dark:text-[#38BDF8] shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-sm'
+                  : 'text-[#666666] dark:text-[#8A8A8A]'
               }`}
             >
               <LayoutGrid className="w-4 h-4" />
@@ -181,15 +239,12 @@ export function HistoryDrawer({
         <div className="flex-1 overflow-y-auto px-5 py-4 pb-safe">
           {filtered.length === 0 ? (
             <div className="py-12 text-center">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              <p className="text-sm font-medium text-[#000000] dark:text-[#FFFFFF]">
                 No transfers yet
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Sent and received files will appear here with speed and status details.
               </p>
             </div>
           ) : viewMode === 'list' ? (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-black/[0.08] dark:divide-white/[0.08]">
               {filtered.map((record) => {
                 const canDownload = record.direction === 'receive' && record.status === 'completed' && (Boolean(record.blob) || record.itemKind === 'note');
                 const isCopied = copiedId === record.id;
@@ -198,9 +253,9 @@ export function HistoryDrawer({
                   <div
                     key={record.id}
                     onClick={() => onPreviewRecord(record)}
-                    className="py-3 first:pt-0 last:pb-0 flex items-center gap-3 cursor-pointer hover:bg-slate-900/[0.03] dark:hover:bg-white/[0.04] rounded-xl px-1.5 -mx-1.5 transition-colors"
+                    className="py-3 first:pt-0 last:pb-0 flex items-center gap-3 cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04] rounded-xl px-1.5 -mx-1.5 transition-colors"
                   >
-                    <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-slate-100 dark:bg-[#0E1626] flex items-center justify-center shrink-0">
+                    <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-[#F5F5F5] dark:bg-[#141414] border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center shrink-0">
                       {record.thumbBase64 ? (
                         <img
                           src={record.thumbBase64}
@@ -209,13 +264,15 @@ export function HistoryDrawer({
                           className="w-full h-full object-cover"
                         />
                       ) : record.itemKind === 'note' ? (
-                        <FileText className="w-4 h-4 text-[#1D5BFF] dark:text-[#38BDF8]" />
+                        <FileText className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF]" />
                       ) : (
-                        <FileIcon className="w-4 h-4 text-[#1D5BFF] dark:text-[#38BDF8]" />
+                        <FileIcon className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF]" />
                       )}
                       <span
-                        className={`absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-white ${
-                          record.direction === 'receive' ? 'bg-emerald-500' : 'bg-[#1D5BFF] dark:bg-[#0EA5E9]'
+                        className={`absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center border ${
+                          record.direction === 'receive'
+                            ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-white/25 dark:border-black/25'
+                            : 'bg-[#FFFFFF] dark:bg-[#0A0A0A] text-[#000000] dark:text-[#FFFFFF] border-black/20 dark:border-white/25'
                         }`}
                         title={record.direction === 'receive' ? 'Received' : 'Sent'}
                       >
@@ -228,10 +285,10 @@ export function HistoryDrawer({
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-[#0F172A] dark:text-[#F1F5F9] truncate">
+                      <p className="text-sm font-medium text-[#000000] dark:text-[#FFFFFF] truncate">
                         {record.name}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 flex items-center gap-1 flex-wrap">
+                      <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] tabular-nums mt-0.5 flex items-center gap-1 flex-wrap">
                         <span>{record.peerName}</span>
                         <span aria-hidden="true">·</span>
                         <span>{record.itemKind === 'note' ? 'Note' : formatBytes(record.size)}</span>
@@ -247,13 +304,13 @@ export function HistoryDrawer({
                         <span
                           className={
                             record.status === 'completed'
-                              ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                              : 'text-rose-500 dark:text-rose-400 font-medium'
+                              ? 'text-[#000000] dark:text-[#FFFFFF] font-medium'
+                              : 'text-[#666666] dark:text-[#8A8A8A] font-medium'
                           }
                         >
                           {statusLabel(record.status)}
                         </span>
-                        {record.encrypted && <Lock className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />}
+                        {record.encrypted && <Lock className="w-2.5 h-2.5 text-[#000000] dark:text-[#FFFFFF]" />}
                       </p>
                     </div>
 
@@ -267,7 +324,7 @@ export function HistoryDrawer({
                             type="button"
                             onClick={() => void handleCopy(record)}
                             aria-label={`Copy ${record.name}`}
-                            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#1D5BFF] dark:text-[#38BDF8] hover:bg-[#EBF1FF] dark:hover:bg-[#38BDF8]/15 cursor-pointer"
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#000000] dark:text-[#FFFFFF] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] cursor-pointer"
                           >
                             {isCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                           </button>
@@ -276,7 +333,7 @@ export function HistoryDrawer({
                             type="button"
                             onClick={() => handleDownload(record)}
                             aria-label={`Download ${record.name}`}
-                            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#1D5BFF] dark:text-[#38BDF8] hover:bg-[#EBF1FF] dark:hover:bg-[#38BDF8]/15 cursor-pointer"
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#000000] dark:text-[#FFFFFF] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] cursor-pointer"
                           >
                             <Download className="w-4 h-4" />
                           </button>
@@ -286,7 +343,7 @@ export function HistoryDrawer({
                         type="button"
                         onClick={() => onDelete(record.id)}
                         aria-label={`Delete ${record.name}`}
-                        className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#666666] dark:text-[#8A8A8A] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -303,9 +360,9 @@ export function HistoryDrawer({
                   <div
                     key={record.id}
                     onClick={() => onPreviewRecord(record)}
-                    className="rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col cursor-pointer hover:border-sky-400/50 transition-colors"
+                    className="rounded-2xl bg-[#F5F5F5] dark:bg-[#000000] border border-black/[0.08] dark:border-white/[0.14] overflow-hidden flex flex-col cursor-pointer hover:border-black/25 dark:hover:border-white/30 transition-colors"
                   >
-                    <div className="relative aspect-square bg-slate-100 dark:bg-[#162238] flex items-center justify-center overflow-hidden">
+                    <div className="relative aspect-square bg-black/[0.04] dark:bg-[#121212] flex items-center justify-center overflow-hidden">
                       {record.thumbBase64 ? (
                         <img
                           src={record.thumbBase64}
@@ -314,13 +371,15 @@ export function HistoryDrawer({
                           className="w-full h-full object-cover"
                         />
                       ) : record.itemKind === 'note' ? (
-                        <FileText className="w-7 h-7 text-[#1D5BFF] dark:text-[#38BDF8]" />
+                        <FileText className="w-7 h-7 text-[#000000] dark:text-[#FFFFFF]" />
                       ) : (
-                        <FileIcon className="w-7 h-7 text-[#1D5BFF] dark:text-[#38BDF8]" />
+                        <FileIcon className="w-7 h-7 text-[#000000] dark:text-[#FFFFFF]" />
                       )}
                       <span
-                        className={`absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center text-white shadow ${
-                          record.direction === 'receive' ? 'bg-emerald-500' : 'bg-[#1D5BFF] dark:bg-[#0EA5E9]'
+                        className={`absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center shadow border ${
+                          record.direction === 'receive'
+                            ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-white/25 dark:border-black/25'
+                            : 'bg-[#FFFFFF] dark:bg-[#0A0A0A] text-[#000000] dark:text-[#FFFFFF] border-black/20 dark:border-white/25'
                         }`}
                       >
                         {record.direction === 'receive' ? (
@@ -337,17 +396,17 @@ export function HistoryDrawer({
                             handleDownload(record);
                           }}
                           aria-label={`Download ${record.name}`}
-                          className="absolute bottom-2 right-2 w-8 h-8 rounded-xl bg-black/55 backdrop-blur-md text-white flex items-center justify-center hover:bg-[#1D5BFF] transition-colors cursor-pointer"
+                          className="absolute bottom-2 right-2 w-10 h-10 rounded-xl bg-black/70 backdrop-blur-md text-[#FFFFFF] flex items-center justify-center hover:bg-[#000000] transition-colors cursor-pointer"
                         >
                           <Download className="w-4 h-4" />
                         </button>
                       )}
                     </div>
                     <div className="p-2.5">
-                      <p className="text-xs font-semibold text-[#0F172A] dark:text-[#F1F5F9] truncate">
+                      <p className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] truncate">
                         {record.name}
                       </p>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 truncate">
+                      <p className="text-[10px] text-[#666666] dark:text-[#8A8A8A] tabular-nums mt-0.5 truncate">
                         {record.peerName} · {record.itemKind === 'note' ? 'Note' : formatBytes(record.size)}
                       </p>
                     </div>
@@ -357,7 +416,6 @@ export function HistoryDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalPortal>
   );
 }

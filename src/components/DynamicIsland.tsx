@@ -1,6 +1,5 @@
 import {
   Bell,
-  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -15,12 +14,11 @@ import {
   LogOut,
   Mic,
   Moon,
-  Plus,
   QrCode,
   ShieldCheck,
-  Sparkles,
   Square,
   Sun,
+  Unlock,
   Users,
   Wifi,
   WifiOff,
@@ -38,6 +36,7 @@ import {
   type IslandToastState,
 } from '../lib/dynamicIsland';
 import { extractFirstHttpUrl } from '../lib/mediaPreview';
+import { safeCopyToClipboard } from '../lib/thumbnails';
 import { formatBytes, formatEta, formatRoomCode, formatSpeed } from '../shared/protocol';
 import type {
   ActiveTransfer,
@@ -46,11 +45,11 @@ import type {
   IncomingOffer,
   IncomingPreview,
 } from '../types/app';
+import { ModalPortal } from './ModalPortal';
 import { ProgressRing } from './ProgressRing';
 
 interface DynamicIslandProps {
   inRoom: boolean;
-  isDemoMode: boolean;
   isWifiMode: boolean;
   roomCode: string;
   signalState: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'error';
@@ -69,9 +68,9 @@ interface DynamicIslandProps {
   speakingPeerName: string | null;
   toast: IslandToastState | null;
   showNotifPrompt: boolean;
-  onAcceptOnce: (offer: IncomingOffer) => void;
-  onAlwaysAccept: (offer: IncomingOffer) => void;
-  onDeclineOffer: (offer: IncomingOffer) => void;
+  onAcceptOnce?: (offer: IncomingOffer) => void;
+  onAlwaysAccept?: (offer: IncomingOffer) => void;
+  onDeclineOffer?: (offer: IncomingOffer) => void;
   onDismissClipboard: () => void;
   onClipboardCopied: () => void;
   onDownloadCompletedDrop: (drop: CompletedDropAlert) => void;
@@ -84,18 +83,17 @@ interface DynamicIslandProps {
   onAllowNotifications: () => void;
   onDismissNotifPrompt: () => void;
   onLeaveRoom: () => void;
-  onExitDemo: () => void;
-  onCreateRoom: () => void;
-  onOpenScanner: () => void;
-  onToggleDemo: () => void;
+  onCreateRoom?: () => void;
+  onOpenScanner?: () => void;
   onCopiedRoomCode: () => void;
+  roomLocked?: boolean;
+  onToggleRoomLock?: (locked: boolean) => void;
   isDark?: boolean;
   onToggleTheme?: () => void;
 }
 
 export function DynamicIsland({
   inRoom,
-  isDemoMode,
   isWifiMode,
   roomCode,
   signalState,
@@ -114,9 +112,6 @@ export function DynamicIsland({
   speakingPeerName,
   toast,
   showNotifPrompt,
-  onAcceptOnce,
-  onAlwaysAccept,
-  onDeclineOffer,
   onDismissClipboard,
   onClipboardCopied,
   onDownloadCompletedDrop,
@@ -129,11 +124,9 @@ export function DynamicIsland({
   onAllowNotifications,
   onDismissNotifPrompt,
   onLeaveRoom,
-  onExitDemo,
-  onCreateRoom,
-  onOpenScanner,
-  onToggleDemo,
   onCopiedRoomCode,
+  roomLocked = false,
+  onToggleRoomLock,
   isDark = true,
   onToggleTheme,
 }: DynamicIslandProps) {
@@ -168,11 +161,10 @@ export function DynamicIsland({
 
   const mode = deriveIslandMode({
     inRoom,
-    isDemoMode,
     isWifiMode,
     roomCode,
     isOnline,
-    roomCardOpen,
+    roomCardOpen: false,
     transferExpanded,
     offers,
     clipboard,
@@ -193,7 +185,7 @@ export function DynamicIsland({
   const safetyCodes = useMemo(() => collectRoomSafetyCodes(peers), [peers]);
 
   useEffect(() => {
-    if (mode !== 'room-card' || !roomCode || isDemoMode) {
+    if (!roomCardOpen || !roomCode) {
       setQrDataUrl('');
       return;
     }
@@ -201,66 +193,65 @@ export function DynamicIsland({
     QRCode.toDataURL(url, {
       width: 196,
       margin: 1,
-      color: { dark: '#0B1221', light: '#FFFFFF' },
+      color: { dark: '#000000', light: '#FFFFFF' },
     })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(''));
-  }, [mode, roomCode, isDemoMode]);
+  }, [roomCardOpen, roomCode]);
 
   useEffect(() => {
-    if (mode !== 'room-card' && mode !== 'transfer-expanded') return;
+    if (mode !== 'transfer-expanded') return;
     const handleOutside = (e: PointerEvent) => {
       if (!containerRef.current) return;
       if (!containerRef.current.contains(e.target as Node)) {
-        setRoomCardOpen(false);
+        setTransferExpanded(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
         setTransferExpanded(false);
       }
     };
     window.addEventListener('pointerdown', handleOutside);
-    return () => window.removeEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [mode]);
 
   const liveDotColor = !isOnline
-    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
-    : !inRoom
-    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-    : isDemoMode || signalState === 'open'
-    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+    ? 'bg-[#666666] dark:bg-[#8A8A8A]'
+    : !inRoom || signalState === 'open'
+    ? 'bg-[#000000] dark:bg-[#FFFFFF]'
     : signalState === 'error'
-    ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.8)]'
-    : 'bg-amber-400';
+    ? 'border border-[#000000] dark:border-[#FFFFFF] bg-transparent'
+    : 'bg-[#666666] dark:bg-[#8A8A8A] animate-pulse';
 
-  const activeOffer = offers[0] ?? null;
   const clipboardUrl = clipboard ? extractFirstHttpUrl(clipboard.text) : null;
 
   const handleCopyRoomCode = async () => {
     if (!roomCode) return;
-    try {
-      await navigator.clipboard.writeText(roomCode);
+    const ok = await safeCopyToClipboard(roomCode);
+    if (ok) {
       setCopiedCode(true);
       onCopiedRoomCode();
       window.setTimeout(() => setCopiedCode(false), 1800);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
   const handleCopyClipboard = async () => {
     if (!clipboard) return;
-    try {
-      await navigator.clipboard.writeText(clipboard.text);
+    const ok = await safeCopyToClipboard(clipboard.text);
+    if (ok) {
       setCopiedClip(true);
       onClipboardCopied();
       window.setTimeout(() => setCopiedClip(false), 1800);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
   const compactRoomLabel = !inRoom
-    ? 'OrbitDrop'
-    : isDemoMode
-    ? 'Demo'
+    ? 'TRIYUGA SHARE'
     : isWifiMode && !roomCode
     ? 'Same Wi-Fi'
     : formatRoomCode(roomCode);
@@ -274,6 +265,8 @@ export function DynamicIsland({
       ? 'Back Cam'
       : 'Front Cam';
 
+  const resolvedWidthPx = !inRoom && mode === 'idle' ? 196 : geometry.widthPx;
+
   return (
     <div
       ref={containerRef}
@@ -285,15 +278,13 @@ export function DynamicIsland({
           data-testid="dynamic-island"
           data-mode={mode}
           style={{
-            width: `min(92vw, ${geometry.widthPx}px)`,
+            width: `min(92vw, ${resolvedWidthPx}px)`,
             minHeight: `${geometry.minHeightPx}px`,
             borderRadius: `${geometry.borderRadiusPx}px`,
           }}
-          className={`pointer-events-auto dynamic-island overflow-hidden text-slate-900 dark:text-white ${
+          className={`pointer-events-auto dynamic-island overflow-hidden text-[#000000] dark:text-[#FFFFFF] ${
             geometry.expanded ? '' : 'flex flex-col justify-center'
-          } ${
-            mode === 'preview' ? 'animate-island-glow' : ''
-          }`}
+          } ${mode === 'preview' ? 'animate-island-glow' : ''}`}
         >
           {/* 1. COMPACT IDLE */}
           {mode === 'idle' && (
@@ -303,16 +294,22 @@ export function DynamicIsland({
               onClick={() => setRoomCardOpen(true)}
               aria-label={
                 inRoom
-                  ? `Room ${compactRoomLabel}, ${onlinePeerCount} peers connected. Tap for room card`
-                  : 'OrbitDrop status. Tap for quick actions'
+                  ? `Room ${compactRoomLabel}, ${onlinePeerCount} connected ${
+                      onlinePeerCount === 1 ? 'device' : 'devices'
+                    }. Tap for room details`
+                  : 'TRIYUGA SHARE status. Tap for device status'
               }
-              className="w-full h-[38px] px-3 flex items-center justify-between gap-1.5 text-xs font-semibold cursor-pointer"
+              className="w-full min-h-[44px] h-[44px] px-3.5 flex items-center justify-between gap-1.5 text-xs font-semibold cursor-pointer"
             >
               <span className="flex items-center gap-1.5 min-w-0">
-                <span className={`w-2 h-2 rounded-full shrink-0 ${liveDotColor}`} />
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${liveDotColor}`} />
                 <span
-                  className={`truncate tracking-tight ${
-                    inRoom && !isWifiMode && !isDemoMode ? 'font-mono tabular-nums text-[12px]' : 'text-[11.5px]'
+                  className={`truncate ${
+                    inRoom && !isWifiMode
+                      ? 'font-mono tabular-nums text-[12px] tracking-tight'
+                      : !inRoom
+                      ? 'text-[10.5px] font-bold tracking-[0.1em]'
+                      : 'text-[11.5px] tracking-tight'
                   }`}
                 >
                   {compactRoomLabel}
@@ -320,197 +317,28 @@ export function DynamicIsland({
               </span>
 
               <span className="flex items-center gap-1.5 shrink-0">
-                {(hasE2EE || !inRoom) && (
-                  <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                {(hasE2EE || roomLocked || !inRoom) && (
+                  <Lock
+                    className={`w-3 h-3 ${
+                      roomLocked && inRoom
+                        ? 'text-[#000000] dark:text-[#FFFFFF]'
+                        : 'text-[#666666] dark:text-[#8A8A8A]'
+                    }`}
+                  />
                 )}
                 {inRoom ? (
                   <span
                     data-testid="island-peer-count"
-                    className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-slate-700 dark:text-slate-200"
+                    className="inline-flex items-center gap-0.5 text-[11px] font-bold tabular-nums text-[#000000] dark:text-[#FFFFFF]"
                   >
-                    <Users className="w-3 h-3 text-blue-600 dark:text-sky-300" />
+                    <Users className="w-3 h-3 text-[#666666] dark:text-[#8A8A8A]" />
                     <span>{onlinePeerCount}</span>
                   </span>
                 ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[#666666] dark:text-[#8A8A8A]" />
                 )}
               </span>
             </button>
-          )}
-
-          {/* 2. EXPANDED ROOM CARD */}
-          {mode === 'room-card' && (
-            <div data-testid="dynamic-island-room-card" className="px-5 py-4 animate-pill-morph">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${liveDotColor}`} />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold tracking-tight truncate">
-                      {!inRoom
-                        ? 'OrbitDrop Ready'
-                        : isDemoMode
-                        ? 'Interactive Demo Space'
-                        : isWifiMode && !roomCode
-                        ? 'Same Wi-Fi Discovery'
-                        : `Room ${formatRoomCode(roomCode)}`}
-                    </p>
-                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      {!inRoom
-                        ? 'DTLS 1.3 encrypted WebRTC mesh'
-                        : `${onlinePeerCount} peer${onlinePeerCount === 1 ? '' : 's'} connected`}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRoomCardOpen(false)}
-                  aria-label="Collapse Dynamic Island"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/8 dark:hover:bg-white/10 cursor-pointer shrink-0"
-                >
-                  <ChevronUp className="w-4 h-4" />
-                </button>
-              </div>
-
-              {inRoom ? (
-                <>
-                  <div className="mt-3 flex items-center gap-3">
-                    {qrDataUrl ? (
-                      <div className="p-1.5 rounded-2xl bg-white shadow-sm border border-slate-200/80 shrink-0">
-                        <img
-                          src={qrDataUrl}
-                          alt="Room QR Code"
-                          className="w-24 h-24 rounded-xl block"
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-24 h-24 rounded-2xl bg-slate-900/5 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 shrink-0 gap-1">
-                        {isWifiMode ? (
-                          <Wifi className="w-6 h-6 text-blue-600 dark:text-sky-300" />
-                        ) : (
-                          <QrCode className="w-6 h-6 text-blue-600 dark:text-sky-300" />
-                        )}
-                        <span className="text-[10px] font-medium">
-                          {isDemoMode ? 'Demo' : isWifiMode ? 'LAN Mesh' : 'QR'}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="min-w-0 flex-1 space-y-2">
-                      {roomCode && !isDemoMode && (
-                        <button
-                          type="button"
-                          data-testid="island-copy-code-btn"
-                          onClick={() => void handleCopyRoomCode()}
-                          className="liquid-press w-full min-h-[36px] px-3 rounded-full text-xs font-semibold bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          {copiedCode ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Copied {formatRoomCode(roomCode)}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copy {formatRoomCode(roomCode)}</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-
-                      <div className="rounded-2xl bg-slate-900/[0.05] dark:bg-white/[0.06] border border-slate-900/10 dark:border-white/10 px-2.5 py-2">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3" />
-                          <span>DTLS Safety Codes</span>
-                        </p>
-                        {safetyCodes.length === 0 ? (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                            Waiting for peer handshake
-                          </p>
-                        ) : (
-                          <div className="mt-1 space-y-0.5 max-h-16 overflow-y-auto">
-                            {safetyCodes.map((entry) => (
-                              <div
-                                key={entry.peerId}
-                                className="flex items-center justify-between gap-2 text-[11px]"
-                              >
-                                <span className="truncate text-slate-700 dark:text-slate-200">
-                                  {entry.displayName}
-                                </span>
-                                <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
-                                  {entry.code}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 pt-2.5 border-t border-slate-900/10 dark:border-white/10 flex items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="island-leave-space-btn"
-                      onClick={() => {
-                        setRoomCardOpen(false);
-                        if (isDemoMode) onExitDemo();
-                        else onLeaveRoom();
-                      }}
-                      className="liquid-press flex-1 min-h-[36px] px-3 rounded-full text-xs font-semibold bg-rose-500/14 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 hover:bg-rose-500/22 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>{isDemoMode ? 'Exit Demo' : 'Leave Space'}</span>
-                    </button>
-                    {onToggleTheme && (
-                      <button
-                        type="button"
-                        onClick={onToggleTheme}
-                        aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                        className="liquid-press w-9 h-9 rounded-full bg-slate-900/8 dark:bg-white/10 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
-                      >
-                        {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                      </button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="mt-3 grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRoomCardOpen(false);
-                      onCreateRoom();
-                    }}
-                    className="liquid-press min-h-[38px] px-2 rounded-full text-[11px] font-semibold bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Create</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRoomCardOpen(false);
-                      onOpenScanner();
-                    }}
-                    className="liquid-press min-h-[38px] px-2 rounded-full text-[11px] font-semibold bg-slate-900/8 dark:bg-white/10 text-slate-900 dark:text-white inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-blue-600 dark:text-sky-300" />
-                    <span>Scan</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRoomCardOpen(false);
-                      onToggleDemo();
-                    }}
-                    className="liquid-press min-h-[38px] px-2 rounded-full text-[11px] font-semibold bg-slate-900/8 dark:bg-white/10 text-slate-900 dark:text-white inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-sky-300" />
-                    <span>Demo</span>
-                  </button>
-                </div>
-              )}
-            </div>
           )}
 
           {/* 3. LIVE TRANSFER (COMPACT) */}
@@ -527,7 +355,7 @@ export function DynamicIsland({
                   progress={primaryTransfer.status === 'awaiting' ? 0.16 : primaryTransfer.progress}
                   size={28}
                   strokeWidth={2.8}
-                  className={`text-blue-600 dark:text-sky-300 ${
+                  className={`text-[#000000] dark:text-[#FFFFFF] ${
                     primaryTransfer.status === 'awaiting' ? 'animate-spin' : ''
                   }`}
                 />
@@ -540,7 +368,7 @@ export function DynamicIsland({
               <span className="min-w-0 flex-1 text-xs font-semibold truncate">
                 {primaryTransfer.name}
               </span>
-              <span className="text-[11px] font-mono font-semibold text-blue-600 dark:text-sky-300 tabular-nums shrink-0">
+              <span className="text-[11px] font-mono font-semibold text-[#666666] dark:text-[#8A8A8A] tabular-nums shrink-0">
                 {primaryTransfer.status === 'awaiting'
                   ? 'Wait'
                   : formatSpeed(primaryTransfer.speedBytesPerSec)}
@@ -553,7 +381,7 @@ export function DynamicIsland({
             <div data-testid="dynamic-island-transfer-expanded" className="px-5 py-4 animate-pill-morph">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10.5px] font-semibold text-blue-600 dark:text-sky-300 flex items-center gap-1">
+                  <p className="text-[10.5px] font-semibold text-[#666666] dark:text-[#8A8A8A] flex items-center gap-1">
                     <span className="truncate">
                       {primaryTransfer.direction === 'send'
                         ? primaryTransfer.status === 'awaiting'
@@ -562,7 +390,7 @@ export function DynamicIsland({
                         : `Receiving from ${primaryTransfer.peerName}`}
                     </span>
                     {primaryTransfer.encrypted && (
-                      <Lock className="w-2.5 h-2.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+                      <Lock className="w-2.5 h-2.5 text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                     )}
                   </p>
                   <p className="text-xs font-bold truncate mt-0.5">{primaryTransfer.name}</p>
@@ -571,20 +399,20 @@ export function DynamicIsland({
                   type="button"
                   onClick={() => setTransferExpanded(false)}
                   aria-label="Collapse transfer details"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/8 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
                 >
                   <ChevronUp className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="mt-2.5 w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/12 overflow-hidden">
+              <div className="mt-2.5 w-full h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-blue-600 via-sky-400 to-cyan-300 transition-[width] duration-200"
+                  className="h-full rounded-full bg-[#000000] dark:bg-[#FFFFFF] transition-[width] duration-200"
                   style={{ width: `${Math.max(4, Math.round(primaryTransfer.progress * 100))}%` }}
                 />
               </div>
 
-              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#666666] dark:text-[#8A8A8A] tabular-nums">
                 <span>
                   {formatBytes(primaryTransfer.transferredBytes)} / {formatBytes(primaryTransfer.size)}
                 </span>
@@ -600,7 +428,7 @@ export function DynamicIsland({
                   type="button"
                   data-testid="island-cancel-transfer-btn"
                   onClick={() => onCancelTransfer(primaryTransfer)}
-                  className="liquid-press min-h-[34px] px-4 rounded-full text-xs font-semibold text-rose-600 dark:text-rose-300 bg-rose-500/14 dark:bg-rose-500/20 hover:bg-rose-500/22 cursor-pointer"
+                  className="liquid-press min-h-[34px] px-4 rounded-full text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/12 dark:hover:bg-white/14 cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -614,9 +442,9 @@ export function DynamicIsland({
               data-testid="dynamic-island-preview"
               role="status"
               aria-live="polite"
-              className="px-3 py-2.5 flex items-center gap-2.5 animate-pill-morph"
+              className="px-4 py-2.5 flex items-center gap-2.5 animate-pill-morph"
             >
-              <div className="w-10 h-10 rounded-2xl overflow-hidden bg-blue-500/15 dark:bg-sky-400/15 flex items-center justify-center shrink-0 border border-white/40 dark:border-white/20">
+              <div className="w-10 h-10 rounded-2xl overflow-hidden bg-black/[0.06] dark:bg-white/[0.08] flex items-center justify-center shrink-0 border border-black/10 dark:border-white/16">
                 {preview.thumbBase64 ? (
                   <img
                     src={preview.thumbBase64}
@@ -625,102 +453,19 @@ export function DynamicIsland({
                     className="w-full h-full object-cover"
                   />
                 ) : preview.itemKind === 'note' ? (
-                  <FileText className="w-4 h-4 text-blue-600 dark:text-sky-300" />
+                  <FileText className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF]" />
                 ) : (
-                  <FileIcon className="w-4 h-4 text-blue-600 dark:text-sky-300" />
+                  <FileIcon className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF]" />
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10.5px] font-semibold text-blue-600 dark:text-sky-300 truncate">
+                <p className="text-[10.5px] font-semibold text-[#666666] dark:text-[#8A8A8A] truncate">
                   {preview.senderName} is dropping…
                 </p>
                 <p className="text-xs font-bold truncate">{preview.name}</p>
-                <p className="text-[10.5px] text-slate-600 dark:text-slate-300 tabular-nums">
+                <p className="text-[10.5px] text-[#666666] dark:text-[#8A8A8A] tabular-nums">
                   {preview.itemKind === 'note' ? 'Quick note' : formatBytes(preview.size)}
                 </p>
-              </div>
-            </div>
-          )}
-
-          {/* 6. ONE-TIME TRUST OFFER */}
-          {mode === 'offer' && activeOffer && (
-            <div
-              data-testid="dynamic-island-offer"
-              role="dialog"
-              aria-label={`Allow ${activeOffer.senderName} to send files`}
-              className="px-5 py-4 animate-pill-morph"
-            >
-              <div className="flex items-start gap-2.5">
-                <div className="w-10 h-10 rounded-2xl overflow-hidden bg-blue-500/15 dark:bg-sky-400/15 flex items-center justify-center shrink-0 border border-white/40 dark:border-white/15">
-                  {activeOffer.thumbBase64 ? (
-                    <img
-                      src={activeOffer.thumbBase64}
-                      alt={activeOffer.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : activeOffer.itemKind === 'note' ? (
-                    <FileText className="w-4 h-4 text-blue-600 dark:text-sky-300" />
-                  ) : (
-                    <FileIcon className="w-4 h-4 text-blue-600 dark:text-sky-300" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold leading-tight truncate">
-                    Allow {activeOffer.senderName}?
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5 tabular-nums">
-                    {activeOffer.name} ·{' '}
-                    {activeOffer.itemKind === 'note' ? 'Note' : formatBytes(activeOffer.size)}
-                  </p>
-                  {activeOffer.encrypted && (
-                    <p className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 mt-0.5">
-                      <Lock className="w-2.5 h-2.5" />
-                      <span>E2EE</span>
-                      {activeOffer.verificationCode && (
-                        <span className="font-mono tabular-nums">· {activeOffer.verificationCode}</span>
-                      )}
-                      {offers.length > 1 && (
-                        <span className="text-slate-500 dark:text-slate-400">
-                          · +{offers.length - 1} more
-                        </span>
-                      )}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeclineOffer(activeOffer)}
-                  aria-label="Decline offer"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/10 dark:hover:bg-white/10 shrink-0 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onDeclineOffer(activeOffer)}
-                  className="liquid-press min-h-[38px] px-2 rounded-full text-[11px] font-semibold bg-slate-900/8 dark:bg-white/10 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  Decline
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onAcceptOnce(activeOffer)}
-                  className="liquid-press min-h-[38px] px-2 rounded-full text-[11px] font-semibold bg-blue-600/15 dark:bg-sky-400/20 text-blue-700 dark:text-sky-200 whitespace-nowrap cursor-pointer"
-                >
-                  Once
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onAlwaysAccept(activeOffer)}
-                  className="liquid-press min-h-[38px] px-2 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 shadow-sm cursor-pointer"
-                >
-                  <ShieldCheck className="w-3 h-3 shrink-0" />
-                  <span>Always</span>
-                </button>
               </div>
             </div>
           )}
@@ -734,11 +479,11 @@ export function DynamicIsland({
               className="px-5 py-4 animate-pill-morph"
             >
               <div className="flex items-start gap-2.5">
-                <span className="w-9 h-9 rounded-2xl bg-sky-400/18 text-blue-600 dark:text-sky-300 flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-2xl bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0">
                   <ClipboardPaste className="w-4 h-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold text-blue-600 dark:text-sky-300 leading-tight">
+                  <p className="text-[11px] font-semibold text-[#666666] dark:text-[#8A8A8A] leading-tight">
                     Clipboard from {clipboard.senderName}
                   </p>
                   <p className="text-xs mt-0.5 break-words line-clamp-3 font-medium">
@@ -749,7 +494,7 @@ export function DynamicIsland({
                   type="button"
                   onClick={onDismissClipboard}
                   aria-label="Dismiss clipboard drop"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/10 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -759,17 +504,17 @@ export function DynamicIsland({
                 <button
                   type="button"
                   onClick={() => void handleCopyClipboard()}
-                  className="liquid-press flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="liquid-press flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {copiedClip ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedClip ? 'Copied!' : 'Copy'}</span>
+                  <span>{copiedClip ? 'Copied' : 'Copy'}</span>
                 </button>
                 {clipboardUrl && (
                   <a
                     href={clipboardUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="liquid-press flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold bg-slate-900/10 dark:bg-white/12 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    className="liquid-press flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open Link</span>
@@ -788,7 +533,7 @@ export function DynamicIsland({
               className="px-5 py-4 animate-pill-morph"
             >
               <div className="flex items-start gap-2.5">
-                <div className="w-10 h-10 rounded-2xl overflow-hidden bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center shrink-0 border border-emerald-400/25">
+                <div className="w-10 h-10 rounded-2xl overflow-hidden bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0 border border-black/10 dark:border-white/16">
                   {completedDrop.thumbBase64 ? (
                     <img
                       src={completedDrop.thumbBase64}
@@ -803,20 +548,20 @@ export function DynamicIsland({
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-tight flex items-center gap-1">
+                  <p className="text-[11px] font-semibold text-[#666666] dark:text-[#8A8A8A] leading-tight flex items-center gap-1">
                     <Lock className="w-2.5 h-2.5 shrink-0" />
                     <span className="truncate">Drop from {completedDrop.senderName}</span>
                   </p>
                   <p className="text-xs font-bold truncate mt-0.5">{completedDrop.name}</p>
-                  <p className="text-[10.5px] text-slate-600 dark:text-slate-300 tabular-nums">
-                    {completedDrop.itemKind === 'note' ? 'Encrypted note' : formatBytes(completedDrop.size)}
+                  <p className="text-[10.5px] text-[#666666] dark:text-[#8A8A8A] tabular-nums">
+                    {completedDrop.itemKind === 'note' ? 'Private note' : formatBytes(completedDrop.size)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onDismissCompletedDrop}
                   aria-label="Dismiss received drop alert"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-black/10 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -827,7 +572,7 @@ export function DynamicIsland({
                   type="button"
                   data-testid="island-download-drop-btn"
                   onClick={() => onDownloadCompletedDrop(completedDrop)}
-                  className="liquid-press flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-emerald-400 text-white dark:text-slate-950 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="liquid-press flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Download</span>
@@ -836,7 +581,7 @@ export function DynamicIsland({
                   type="button"
                   data-testid="island-preview-drop-btn"
                   onClick={() => onPreviewCompletedDrop(completedDrop)}
-                  className="liquid-press min-h-[38px] px-3.5 rounded-full text-xs font-semibold bg-slate-900/10 dark:bg-white/12 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="liquid-press min-h-[38px] px-3.5 rounded-full text-xs font-semibold bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>Preview</span>
@@ -852,7 +597,7 @@ export function DynamicIsland({
               className="h-[40px] px-3.5 flex items-center justify-between gap-2.5"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-pulse shrink-0" />
                 <span className="text-xs font-semibold truncate">
                   {localWalkieActive ? 'Walkie Live' : `${speakingPeerName} speaking`}
                 </span>
@@ -862,7 +607,7 @@ export function DynamicIsland({
                   <span
                     key={idx}
                     style={{ animationDelay: `${delay}s` }}
-                    className="w-[3px] h-full rounded-full bg-emerald-500 dark:bg-emerald-400 animate-audio-bar"
+                    className="w-[3px] h-full rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-audio-bar"
                   />
                 ))}
               </div>
@@ -876,8 +621,8 @@ export function DynamicIsland({
               className="h-[40px] pl-3 pr-1.5 flex items-center justify-between gap-2"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9.5px] font-bold tracking-wider shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] text-[9.5px] font-bold tracking-wider shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FFFFFF] dark:bg-[#000000] animate-pulse" />
                   LIVE
                 </span>
                 <span className="text-xs font-semibold truncate">{liveMediaLabel}</span>
@@ -889,7 +634,7 @@ export function DynamicIsland({
                   if (localScreenActive) onStopScreenCast();
                   if (localCameraActive) onStopCameraCast();
                 }}
-                className="liquid-press h-7 px-2.5 rounded-full text-[11px] font-semibold bg-rose-500 hover:bg-rose-400 text-white inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                className="liquid-press h-7 px-2.5 rounded-full text-[11px] font-semibold bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] inline-flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 <Square className="w-2.5 h-2.5 fill-current" />
                 <span>Stop</span>
@@ -907,38 +652,34 @@ export function DynamicIsland({
             >
               {!isOnline ? (
                 <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <WifiOff className="w-3.5 h-3.5 text-[#666666] dark:text-[#8A8A8A] shrink-0" />
                   <span className="text-xs font-medium truncate flex-1">
-                    Offline — cached shell active
+                    Offline — ready when connected
                   </span>
                 </>
               ) : toast ? (
                 <>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      toast.kind === 'error' ? 'bg-rose-500' : 'bg-sky-400'
-                    }`}
-                  />
-                  <span className="text-xs font-medium truncate flex-1">{toast.text}</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] shrink-0" />
+                  <span className="text-xs font-medium leading-snug flex-1 min-w-0 break-words">{toast.text}</span>
                   <button
                     type="button"
                     onClick={onDismissToast}
                     aria-label="Dismiss status message"
-                    className="w-6 h-6 rounded-full flex items-center justify-center opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
+                    className="w-7 h-7 rounded-full flex items-center justify-center opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </>
               ) : (
                 <>
-                  <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-sky-300 shrink-0" />
+                  <Bell className="w-3.5 h-3.5 text-[#666666] dark:text-[#8A8A8A] shrink-0" />
                   <span className="text-[11px] font-medium truncate flex-1">
                     Background drop alerts?
                   </span>
                   <button
                     type="button"
                     onClick={onAllowNotifications}
-                    className="liquid-press h-7 px-2.5 rounded-full text-[11px] font-semibold bg-blue-600 dark:bg-sky-400 text-white dark:text-slate-950 shrink-0 cursor-pointer"
+                    className="liquid-press h-7 px-2.5 rounded-full text-[11px] font-semibold bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] shrink-0 cursor-pointer"
                   >
                     Allow
                   </button>
@@ -946,7 +687,7 @@ export function DynamicIsland({
                     type="button"
                     onClick={onDismissNotifPrompt}
                     aria-label="Dismiss notification prompt"
-                    className="w-6 h-6 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0 cursor-pointer"
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:text-[#000000] dark:hover:text-[#FFFFFF] shrink-0 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -956,7 +697,7 @@ export function DynamicIsland({
           )}
         </div>
 
-        {/* Spring-animated detached side-dot */}
+        {/* Spring-animated detached monochrome side-dot */}
         {sideDot.visible && (
           <button
             type="button"
@@ -966,36 +707,278 @@ export function DynamicIsland({
             }}
             aria-label={
               sideDot.kind === 'lock'
-                ? 'End-to-end encrypted transfer details'
+                ? 'Private transfer details'
                 : sideDot.kind === 'live'
                 ? 'Live stream active'
                 : sideDot.kind === 'walkie'
                 ? 'Walkie audio active'
                 : 'Status notification'
             }
-            className="pointer-events-auto dynamic-island-dot animate-island-dot-pop w-[40px] h-[40px] rounded-full flex items-center justify-center shrink-0 cursor-pointer"
+            className="pointer-events-auto dynamic-island-dot animate-island-dot-pop w-[40px] h-[40px] rounded-full flex items-center justify-center shrink-0 cursor-pointer text-[#000000] dark:text-[#FFFFFF]"
           >
-            {sideDot.kind === 'lock' && (
-              <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            )}
+            {sideDot.kind === 'lock' && <Lock className="w-3.5 h-3.5" />}
             {sideDot.kind === 'live' && (
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shadow-[0_0_10px_rgba(244,63,94,0.9)]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-pulse" />
             )}
-            {sideDot.kind === 'walkie' && (
-              <Mic className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 animate-pulse" />
-            )}
+            {sideDot.kind === 'walkie' && <Mic className="w-3.5 h-3.5 animate-pulse" />}
             {sideDot.kind === 'toast' && (
-              <span
-                className={`w-2.5 h-2.5 rounded-full ${
-                  sideDot.tone === 'rose'
-                    ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]'
-                    : 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]'
-                }`}
-              />
+              <span className="w-2 h-2 rounded-full bg-[#000000] dark:bg-[#FFFFFF]" />
             )}
           </button>
         )}
       </div>
+
+      {/* Portaled Room Details / Device Status Overlay (above DynamicIsland & Radar Invite) */}
+      <ModalPortal
+        open={roomCardOpen}
+        onClose={() => setRoomCardOpen(false)}
+        ariaLabel={inRoom ? 'Room details' : 'Device status and privacy'}
+        zIndexClass="z-[80]"
+        align="bottom-sm-center"
+        testId="dynamic-island-room-card"
+        backdropClassName="bg-black/62 backdrop-blur-md"
+        contentClassName="w-full sm:max-w-md max-h-[86vh] overflow-y-auto animate-sheet-up rounded-t-3xl sm:rounded-3xl bg-[#FFFFFF] dark:bg-[#0A0A0A] border-t sm:border border-black/[0.12] dark:border-white/[0.16] p-5 sm:p-6 shadow-2xl pb-safe text-[#000000] dark:text-[#FFFFFF]"
+      >
+        <div className="sm:hidden w-10 h-1 rounded-full bg-black/20 dark:bg-white/25 mx-auto mb-4" />
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${liveDotColor}`} />
+            <div className="min-w-0">
+              <h2 className="text-base font-bold tracking-tight truncate">
+                {!inRoom
+                  ? 'Device Status'
+                  : isWifiMode && !roomCode
+                  ? 'Same Wi-Fi Discovery'
+                  : `Room ${formatRoomCode(roomCode)}`}
+              </h2>
+              <p className="text-xs text-[#666666] dark:text-[#8A8A8A] tabular-nums">
+                {!inRoom
+                  ? isOnline
+                    ? 'Ready to connect'
+                    : 'Offline — waiting for network'
+                  : `${onlinePeerCount} connected ${
+                      onlinePeerCount === 1 ? 'device' : 'devices'
+                    }${!isWifiMode && roomLocked ? ' · Locked' : ''}`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRoomCardOpen(false)}
+            aria-label={inRoom ? 'Close room details' : 'Close device status'}
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[#666666] dark:text-[#8A8A8A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {inRoom ? (
+          <>
+            <div className="mt-4 flex items-center gap-3.5">
+              {qrDataUrl ? (
+                <div className="p-2 rounded-2xl bg-white border border-black/10 shrink-0">
+                  <img
+                    src={qrDataUrl}
+                    alt="Room QR Code"
+                    className="w-28 h-28 rounded-xl block"
+                  />
+                </div>
+              ) : (
+                <div className="w-28 h-28 rounded-2xl bg-[#F5F5F5] dark:bg-[#121212] border border-black/10 dark:border-white/15 flex flex-col items-center justify-center text-[#666666] dark:text-[#8A8A8A] shrink-0 gap-1">
+                  {isWifiMode ? (
+                    <Wifi className="w-7 h-7 text-[#000000] dark:text-[#FFFFFF]" />
+                  ) : (
+                    <QrCode className="w-7 h-7 text-[#000000] dark:text-[#FFFFFF]" />
+                  )}
+                  <span className="text-[11px] font-medium">
+                    {isWifiMode ? 'Same Wi-Fi' : 'QR'}
+                  </span>
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 space-y-2.5">
+                {roomCode && (
+                  <button
+                    type="button"
+                    data-testid="island-copy-code-btn"
+                    onClick={() => void handleCopyRoomCode()}
+                    className="liquid-press w-full min-h-[44px] px-3.5 rounded-full text-xs font-semibold bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Copied {formatRoomCode(roomCode)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        <span>Copy {formatRoomCode(roomCode)}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <div className="rounded-2xl bg-[#F5F5F5] dark:bg-[#121212] border border-black/10 dark:border-white/12 px-3 py-2.5">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-wider text-[#666666] dark:text-[#8A8A8A] flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#000000] dark:text-[#FFFFFF]" />
+                    <span>Security Code</span>
+                  </p>
+                  {safetyCodes.length === 0 ? (
+                    <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] mt-1 leading-snug">
+                      Check that this code matches on both devices once connected.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-[10.5px] text-[#666666] dark:text-[#8A8A8A] mt-0.5 leading-snug">
+                        Check that this code matches on both devices
+                      </p>
+                      <div className="mt-1.5 space-y-1 max-h-20 overflow-y-auto">
+                        {safetyCodes.map((entry) => (
+                          <div
+                            key={entry.peerId}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="truncate text-[#666666] dark:text-[#8A8A8A]">
+                              {entry.displayName}
+                            </span>
+                            <span className="font-mono font-bold tabular-nums text-[#000000] dark:text-[#FFFFFF] shrink-0">
+                              {entry.code}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {!isWifiMode && onToggleRoomLock && (
+              <div className="mt-3.5 flex items-center justify-between gap-3 rounded-2xl bg-[#F5F5F5] dark:bg-[#121212] border border-black/10 dark:border-white/12 px-3.5 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-9 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.08] flex items-center justify-center shrink-0">
+                    {roomLocked ? (
+                      <Lock className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF]" />
+                    ) : (
+                      <Unlock className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF]" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold leading-tight text-[#000000] dark:text-[#FFFFFF]">
+                      Lock Room
+                    </p>
+                    <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] leading-snug">
+                      {roomLocked
+                        ? 'New devices cannot enter'
+                        : 'Block new devices from joining'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={roomLocked}
+                  aria-label="Lock Room"
+                  data-testid="island-lock-room-switch"
+                  onClick={() => onToggleRoomLock(!roomLocked)}
+                  className="min-w-[48px] min-h-[44px] inline-flex items-center justify-end cursor-pointer shrink-0"
+                >
+                  <span
+                    className={`relative inline-block w-11 h-6 rounded-full transition-colors ${
+                      roomLocked
+                        ? 'bg-[#000000] dark:bg-[#FFFFFF]'
+                        : 'bg-black/15 dark:bg-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform ${
+                        roomLocked
+                          ? 'translate-x-5 bg-[#FFFFFF] dark:bg-[#000000]'
+                          : 'translate-x-0 bg-[#FFFFFF]'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+            )}
+
+            <div className="mt-4 pt-3 border-t border-black/10 dark:border-white/12 flex items-center gap-2.5">
+              <button
+                type="button"
+                data-testid="island-leave-space-btn"
+                onClick={() => {
+                  setRoomCardOpen(false);
+                  onLeaveRoom();
+                }}
+                className="liquid-press flex-1 min-h-[44px] px-4 rounded-full text-sm font-semibold bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] hover:bg-black/10 dark:hover:bg-white/15 inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Leave Space</span>
+              </button>
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                  className="liquid-press w-11 h-11 rounded-full bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div className="rounded-2xl bg-[#F5F5F5] dark:bg-[#121212] border border-black/[0.08] dark:border-white/[0.12] p-3.5 space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF] mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF]">
+                    Private &amp; Protected
+                  </p>
+                  <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] leading-snug mt-0.5">
+                    Files go directly between your devices and are protected while in transit.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
+                {isOnline ? (
+                  <Wifi className="w-4 h-4 text-[#000000] dark:text-[#FFFFFF] mt-0.5 shrink-0" />
+                ) : (
+                  <WifiOff className="w-4 h-4 text-[#666666] dark:text-[#8A8A8A] mt-0.5 shrink-0" />
+                )}
+                <div>
+                  <p className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF]">
+                    {isOnline ? 'Connection Ready' : 'Currently Offline'}
+                  </p>
+                  <p className="text-[11px] text-[#666666] dark:text-[#8A8A8A] leading-snug mt-0.5">
+                    {isOnline
+                      ? 'Create a room or enter a 6-digit code to start sharing.'
+                      : 'Reconnect to Wi-Fi or mobile data to join a room.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {onToggleTheme && (
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <span className="text-xs font-medium text-[#666666] dark:text-[#8A8A8A]">
+                  {isDark ? 'AMOLED Dark theme' : 'Pure Light theme'}
+                </span>
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="liquid-press min-h-[44px] px-4 rounded-full bg-black/[0.06] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] inline-flex items-center gap-2 text-xs font-semibold cursor-pointer"
+                >
+                  {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                  <span>{isDark ? 'Switch to Light' : 'Switch to Dark'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </ModalPortal>
     </div>
   );
 }
